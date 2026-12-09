@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Flashcraft playful mock-up</title>
+<style>
+  /* Mock-up only. Same clean base as polish-mockup.html, plus motion and progress.
+     Every frame is the real window size: 1280 × 820. Frame 2 is clickable. */
+  :root {
+    --accent: #c43f7e; --accent-hover: #ad3570; --accent-soft: #fbe8f1;
+    --bg: #fbfafa; --sidebar: #f1eff0; --surface: #fff; --line: #e6e3e4; --line-soft: #efecee;
+    --text: #1f1d1e; --text-2: #6b6669; --text-3: #9a9497; --due: #b4372f;
+    /* five mastery levels, light to dark accent */
+    --l1: #f3d5e3; --l2: #e8a9c6; --l3: #d977a6; --l4: #c43f7e; --l5: #8e2557;
+    --gold: #c9962b;
+    --ui: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', sans-serif;
+    --card: Charter, 'Iowan Old Style', Georgia, serif;
+    --ease: cubic-bezier(.2, .8, .2, 1);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 32px 0 80px; background: #d9d6d8; font: 13px/1.45 var(--ui); color: #2a2a2a; -webkit-font-smoothing: antialiased; }
+  .label { width: 1280px; margin: 48px auto 10px; }
+  .label b { font-size: 15px; display: block; margin-bottom: 2px; }
+  .note { width: 1280px; margin: 0 auto 14px; color: #555; }
+  .note li { margin: 2px 0; }
+  .win { width: 1280px; height: 820px; margin: 0 auto; border-radius: 10px; overflow: hidden; display: flex; background: var(--bg); color: var(--text); box-shadow: 0 0 0 .5px rgba(0,0,0,.25), 0 22px 60px rgba(0,0,0,.28); position: relative; }
+  .lights { position: absolute; top: 18px; left: 18px; display: flex; gap: 8px; z-index: 5; }
+  .lights i { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; } .lights i:nth-child(2) { background: #febc2e; } .lights i:nth-child(3) { background: #28c840; }
+  .side { width: 232px; flex: none; background: var(--sidebar); border-right: 1px solid var(--line); padding: 52px 10px 12px; display: flex; flex-direction: column; gap: 2px; }
+  .side h6 { margin: 14px 10px 4px; font-size: 11px; font-weight: 600; color: var(--text-3); }
+  .row { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 10px; border-radius: 6px; }
+  .row .n { margin-left: auto; color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .row.sel { background: var(--accent); color: #fff; } .row.sel .n, .row.sel svg { color: #fff; }
+  .row svg { width: 16px; height: 16px; color: var(--accent); }
+  .tw { width: 10px; color: var(--text-3); font-size: 9px; text-align: center; } .row.sel .tw { color: #fff; }
+  .indent1 { padding-left: 28px; }
+  .spacer { flex: 1; }
+  .main { flex: 1; display: flex; flex-direction: column; min-width: 0; position: relative; }
+  .toolbar { height: 52px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 20px; border-bottom: 1px solid var(--line-soft); }
+  .toolbar .title { font-size: 15px; font-weight: 600; } .grow { flex: 1; } .crumb { color: var(--text-3); }
+  .btn { height: 28px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font: 500 13px var(--ui); display: inline-flex; align-items: center; justify-content: center; gap: 6px; box-shadow: 0 .5px 1px rgba(0,0,0,.06); cursor: default; transition: transform .12s var(--ease), background .12s; }
+  .btn:active { transform: scale(.97); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.ghost { border-color: transparent; background: none; box-shadow: none; color: var(--text-2); }
+  .content { flex: 1; overflow: hidden; padding: 22px 28px; }
+  h1 { font: 600 24px/1.2 var(--ui); margin: 0 0 4px; letter-spacing: -.01em; }
+  .meta { color: var(--text-2); }
+
+  /* ---------- Today strip ---------- */
+  .today { display: grid; grid-template-columns: 270px 1.45fr 1fr; gap: 14px; margin: 18px 0 22px; }
+  .tile { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; display: flex; gap: 14px; align-items: center; }
+  .tile h4 { margin: 0; font-size: 13px; white-space: nowrap; } .tile p { margin: 2px 0 0; color: var(--text-2); font-size: 12px; }
+  .ring { width: 64px; height: 64px; flex: none; position: relative; }
+  .ring svg { width: 64px; height: 64px; transform: rotate(-90deg); }
+  .ring .track { stroke: var(--line-soft); } .ring .fill { stroke: var(--accent); stroke-linecap: round; stroke-dasharray: 176; stroke-dashoffset: 176; animation: ringfill 1.1s .2s var(--ease) forwards; }
+  @keyframes ringfill { to { stroke-dashoffset: calc(176 - 176 * .6); } }
+  .ring b { position: absolute; inset: 0; display: grid; place-items: center; font-size: 15px; font-variant-numeric: tabular-nums; }
+  .week { display: flex; gap: 5px; flex: none; }
+  .day { width: 22px; display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 10px; line-height: 1; color: var(--text-3); }
+  .day i { display: block; width: 20px; height: 20px; border-radius: 5px; background: var(--line-soft); }
+  .day.done i { background: var(--accent); }
+  .day.today i { background: none; border: 2px dashed var(--accent); animation: pulse 1.8s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .45; } }
+  .levels { flex: none; display: flex; align-items: flex-end; gap: 6px; height: 54px; }
+  .levels .col { width: 26px; text-align: center; font-size: 10px; color: var(--text-3); }
+  .levels .col i { display: block; border-radius: 4px 4px 2px 2px; margin-bottom: 3px; transform-origin: bottom; animation: grow .8s var(--ease) both; }
+  @keyframes grow { from { transform: scaleY(0); } }
+
+  /* ---------- Deck list with mastery bars ---------- */
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-weight: 500; font-size: 12px; color: var(--text-3); padding: 6px 10px; border-bottom: 1px solid var(--line); }
+  td { padding: 10px; border-bottom: 1px solid var(--line-soft); }
+  tr.hov td { background: #f7f3f5; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; width: 70px; }
+  .sub { color: var(--text-3); font-size: 12px; }
+  .nm { display: flex; align-items: center; gap: 10px; } .nm svg { width: 18px; height: 18px; color: var(--accent); }
+  .mbar { display: flex; gap: 2px; width: 150px; height: 8px; border-radius: 4px; overflow: hidden; }
+  .mbar span { height: 100%; }
+  .mastered-tag { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; color: var(--gold); margin-left: 8px; }
+  .due { color: var(--due); font-weight: 600; }
+  .zero { color: var(--text-3); }
+  .studybtn { opacity: 0; } tr.hov .studybtn { opacity: 1; }
+
+  /* ---------- Study (interactive) ---------- */
+  .study .toolbar { padding-left: 92px; }
+  .stage { flex: 1; position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; padding-bottom: 20px; }
+  .table-area { position: relative; width: 980px; height: 400px; }
+  .pile { position: absolute; top: 40px; width: 150px; height: 100px; }
+  .pile.left { left: 0; } .pile.right { right: 0; }
+  .pile .cap { position: absolute; top: 112px; width: 150px; text-align: center; font-size: 12px; color: var(--text-3); }
+  .pile .cap b { color: var(--text); font-size: 18px; display: block; font-variant-numeric: tabular-nums; }
+  .mini { position: absolute; width: 150px; height: 100px; border-radius: 7px; background: var(--surface); border: 1px solid var(--line); box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+  .stack { position: absolute; left: 50%; top: 0; width: 600px; height: 360px; transform: translateX(-50%); perspective: 1600px; }
+  .under { position: absolute; inset: 0; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); }
+  .card { position: absolute; inset: 0; transform-style: preserve-3d; transition: transform .5s var(--ease); cursor: default; }
+  .card.flipped { transform: rotateY(180deg); }
+  .face { position: absolute; inset: 0; backface-visibility: hidden; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); box-shadow: 0 1px 2px rgba(0,0,0,.05), 0 10px 30px rgba(0,0,0,.08); padding: 24px 32px; display: flex; flex-direction: column; }
+  .face.back { transform: rotateY(180deg); }
+  .face .from { font-size: 12px; color: var(--text-3); display: flex; justify-content: space-between; }
+  .face .q { font: 28px/1.35 var(--card); margin: auto 0; text-align: center; }
+  .face .hint { text-align: center; font-size: 12px; color: var(--text-3); }
+  .lvl { display: inline-flex; gap: 2px; align-items: center; } .lvl i { width: 14px; height: 4px; border-radius: 2px; background: var(--line); } .lvl i.on { background: var(--accent); }
+  .fly-right { animation: flyR .55s var(--ease) forwards; } .fly-left { animation: flyL .55s var(--ease) forwards; } .fly-back { animation: flyB .55s var(--ease) forwards; }
+  @keyframes flyR { to { transform: translate(400px, 60px) rotate(8deg) scale(.25); opacity: .0; } }
+  @keyframes flyL { to { transform: translate(-400px, 60px) rotate(-8deg) scale(.25); opacity: 0; } }
+  @keyframes flyB { 40% { transform: translateY(-30px) scale(.97); } to { transform: translateY(40px) scale(.9); opacity: 0; } }
+  .deal { animation: deal .35s var(--ease); } @keyframes deal { from { transform: translateY(14px) scale(.98); opacity: .4; } }
+  .bump { animation: bump .35s var(--ease); } @keyframes bump { 40% { transform: scale(1.12); } }
+  .rate { display: flex; gap: 8px; }
+  .rate .btn { height: 46px; width: 132px; flex-direction: column; gap: 0; line-height: 1.2; }
+  .rate .btn small { font-weight: 400; color: var(--text-3); font-size: 11px; } .rate .btn.primary small { color: rgba(255,255,255,.85); }
+  kbd { font: 500 11px var(--ui); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; color: var(--text-2); background: var(--surface); }
+  .combo { position: absolute; top: 70px; left: 50%; margin-left: -50px; width: 100px; text-align: center; font-size: 13px; font-weight: 600; color: var(--accent); background: var(--accent-soft); padding: 4px 10px; border-radius: 999px; opacity: 0; transform: translateY(6px); transition: .25s var(--ease); }
+  .combo.show { opacity: 1; transform: none; }
+  .levelup { position: absolute; left: 50%; top: 52%; transform: translate(-50%, 0); font-size: 13px; font-weight: 600; color: var(--accent); opacity: 0; pointer-events: none; }
+  .levelup.go { animation: up 1s var(--ease); } @keyframes up { 20% { opacity: 1; } to { opacity: 0; transform: translate(-50%, -60px); } }
+  .bar { height: 3px; background: var(--line-soft); } .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .4s var(--ease); }
+  .tryme { position: absolute; bottom: 14px; left: 0; right: 0; text-align: center; color: var(--text-3); font-size: 12px; }
+
+  /* ---------- Session done ---------- */
+  .wrapup { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px; }
+  .stamp { width: 96px; height: 96px; border-radius: 50%; border: 3px solid var(--accent); color: var(--accent); display: grid; place-items: center; font: 700 15px/1.1 var(--ui); text-align: center; transform: rotate(-8deg); animation: stamp .5s .2s var(--ease) both; }
+  @keyframes stamp { from { transform: rotate(-8deg) scale(1.8); opacity: 0; } 70% { transform: rotate(-8deg) scale(.94); opacity: 1; } }
+  .wrapup h2 { font: 600 26px var(--ui); margin: 0; text-align: center; }
+  .wrapup p { margin: 4px 0 0; color: var(--text-2); text-align: center; }
+  .moves { display: flex; gap: 18px; align-items: flex-end; }
+  .box { width: 110px; text-align: center; }
+  .box .cards { height: 120px; display: flex; flex-direction: column-reverse; align-items: center; gap: 3px; }
+  .box .cards i { width: 80px; height: 10px; border-radius: 3px; animation: drop .4s var(--ease) both; }
+  .box .cards i.new { outline: 2px solid var(--gold); outline-offset: 1px; }
+  @keyframes drop { from { transform: translateY(-30px); opacity: 0; } }
+  .box b { display: block; font-size: 12px; margin-top: 8px; } .box span { font-size: 11px; color: var(--text-3); }
+  .statrow { display: flex; gap: 30px; color: var(--text-2); } .statrow b { display: block; font-size: 20px; color: var(--text); font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="folder" viewBox="0 0 20 20"><path d="M2.5 5.5a1.5 1.5 0 0 1 1.5-1.5h3.6l1.6 1.8H16a1.5 1.5 0 0 1 1.5 1.5v7.7a1.5 1.5 0 0 1-1.5 1.5H4a1.5 1.5 0 0 1-1.5-1.5z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></symbol>
+  <symbol id="deck" viewBox="0 0 20 20"><rect x="3" y="6" width="12" height="10" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 3.5h9.5A1.5 1.5 0 0 1 17 5v8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+  <symbol id="stack" viewBox="0 0 20 20"><path d="M3 7l7-3.5L17 7l-7 3.5z M3 10.5l7 3.5 7-3.5 M3 14l7 3.5 7-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></symbol>
+  <symbol id="clock" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10 6v4.3l2.8 1.7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+  <symbol id="gear" viewBox="0 0 20 20"><circle cx="10" cy="10" r="2.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10 2.8v2M10 15.2v2M2.8 10h2M15.2 10h2M4.9 4.9l1.4 1.4M13.7 13.7l1.4 1.4M4.9 15.1l1.4-1.4M13.7 6.3l1.4-1.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+  <symbol id="star" viewBox="0 0 20 20"><path d="M10 2.8l2.1 4.5 4.9.6-3.6 3.4.9 4.9L10 13.8l-4.3 2.4.9-4.9L3 7.9l4.9-.6z" fill="currentColor"/></symbol>
+</svg>
+
+<!-- ============ 1 ============ -->
+<div class="label"><b>1 · Home with a "Today" strip</b>Same sidebar and list as the clean version, plus three small things that make you want to come back.</div>
+<ul class="note">
+  <li><b>Daily goal ring</b>: fills as you study today's cards (animates in when you open the app). You set the goal in Settings.</li>
+  <li><b>Streak week</b>: one square per day you studied. Today's square pulses until you do at least one card.</li>
+  <li><b>Five mastery levels</b>: every card sits on a level from New to Mastered (built from the progress the app already tracks). Each deck row shows its spread, and a deck with every card at level 5 gets a gold "Mastered" mark.</li>
+</ul>
+<div class="win">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <aside class="side">
+    <div class="row"><svg><use href="#stack"/></svg>All Decks<span class="n">57</span></div>
+    <div class="row"><svg><use href="#clock"/></svg>Due Today<span class="n">19</span></div>
+    <h6>Folders</h6>
+    <div class="row sel"><span class="tw">▼</span><svg><use href="#folder"/></svg>Microbio<span class="n">13</span></div>
+    <div class="row indent1"><span class="tw">▶</span><svg><use href="#folder"/></svg>Weeks 3–4<span class="n">6</span></div>
+    <div class="row"><span class="tw">▶</span><svg><use href="#folder"/></svg>Biochem<span class="n">31</span></div>
+    <div class="row"><span class="tw"></span><svg><use href="#folder"/></svg>Spanish<span class="n">13</span></div>
+    <div class="spacer"></div>
+    <div class="row" style="color:var(--text-2)"><svg style="color:var(--text-2)"><use href="#gear"/></svg>Settings</div>
+  </aside>
+  <section class="main">
+    <div class="toolbar"><span class="crumb">Folders ›</span><span class="title">Microbio</span><span class="grow"></span><button class="btn">New Deck</button><button class="btn primary">Study All</button></div>
+    <div class="content">
+      <h1>Microbio</h1>
+      <div class="meta">BIO2041 · 4 decks · 13 cards · <span class="due">13 due</span></div>
+
+      <div class="today">
+        <div class="tile">
+          <div class="ring"><svg viewBox="0 0 64 64"><circle class="track" cx="32" cy="32" r="28" fill="none" stroke-width="7"/><circle class="fill" cx="32" cy="32" r="28" fill="none" stroke-width="7"/></svg><b>12<span style="color:var(--text-3);font-size:11px">/20</span></b></div>
+          <div><h4>Today's goal</h4><p>8 more cards, about 4 minutes</p></div>
+        </div>
+        <div class="tile">
+          <div>
+            <div class="week">
+              <div class="day done"><i></i>M</div><div class="day done"><i></i>T</div><div class="day"><i></i>W</div><div class="day done"><i></i>T</div><div class="day done"><i></i>F</div><div class="day done"><i></i>S</div><div class="day today"><i></i>S</div>
+            </div>
+          </div>
+          <div><h4>4-day streak</h4><p>Study today to make it 5</p></div>
+        </div>
+        <div class="tile">
+          <div class="levels">
+            <div class="col"><i style="height:30px;background:var(--l1)"></i>New</div>
+            <div class="col"><i style="height:40px;background:var(--l2);animation-delay:.05s"></i>2</div>
+            <div class="col"><i style="height:22px;background:var(--l3);animation-delay:.1s"></i>3</div>
+            <div class="col"><i style="height:14px;background:var(--l4);animation-delay:.15s"></i>4</div>
+            <div class="col"><i style="height:8px;background:var(--l5);animation-delay:.2s"></i>Top</div>
+          </div>
+          <div><h4>Mastery</h4><p>2 of 13 cards mastered</p></div>
+        </div>
+      </div>
+
+      <table>
+        <tr><th>Name</th><th style="width:190px">Mastery</th><th class="num">Due</th><th style="width:150px">Last studied</th><th style="width:80px"></th></tr>
+        <tr><td><div class="nm"><svg><use href="#folder"/></svg><div>Weeks 3–4<div class="sub">Folder · 2 decks</div></div></div></td>
+          <td><div class="mbar"><span style="flex:4;background:var(--l1)"></span><span style="flex:2;background:var(--l2)"></span></div></td><td class="num due">6</td><td class="sub">3 days ago</td><td></td></tr>
+        <tr class="hov"><td><div class="nm"><svg><use href="#deck"/></svg><div>Presentation 1<div class="sub">Intro to bacteria</div></div></div></td>
+          <td><div class="mbar"><span style="flex:1;background:var(--l1)"></span><span style="flex:1;background:var(--l2)"></span><span style="flex:1;background:var(--l3)"></span><span style="flex:1;background:var(--l4)"></span></div></td><td class="num due">4</td><td class="sub">Yesterday</td><td><button class="btn primary studybtn">Study</button></td></tr>
+        <tr><td><div class="nm"><svg><use href="#deck"/></svg><div>Presentation 2<span class="mastered-tag"><svg style="width:12px;height:12px;color:var(--gold)"><use href="#star"/></svg>Mastered</span><div class="sub">Gram staining</div></div></div></td>
+          <td><div class="mbar"><span style="flex:1;background:var(--l5)"></span></div></td><td class="num zero">0</td><td class="sub">Today, 14:20</td><td></td></tr>
+      </table>
+      <p class="sub" style="margin-top:10px">Hovering a row shows a Study button, so studying one deck is one click.</p>
+    </div>
+  </section>
+</div>
+
+<!-- ============ 2 ============ -->
+<div class="label"><b>2 · Studying, try it</b>Click the card (or press space) to flip it, then rate it with the buttons or 1–4.</div>
+<ul class="note">
+  <li>The card flips over in 3D, and your rating sends it somewhere: Hard, Medium and Easy slide it onto the "Done" pile on the right (Hard ones are counted as "shaky"), and Again tucks it back under the stack to come round again.</li>
+  <li>The "To go" pile on the left actually shrinks. A small "+1 level" floats up when a card moves up a mastery level, and a counter appears after 3 correct in a row.</li>
+  <li>All motion is short (under half a second) and smooth, with no bouncing, and it switches off if "Reduce motion" is on in your Mac's settings.</li>
+</ul>
+<div class="win">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <section class="main study">
+    <div class="toolbar"><button class="btn ghost">‹ Microbio</button><span class="grow"></span><span class="title" style="font-weight:500">Microbio · Revision mix</span><span class="grow"></span><span class="crumb" id="countLabel">1 of 6</span></div>
+    <div class="bar"><i id="prog"></i></div>
+    <div class="combo" id="combo">3 in a row</div>
+    <div class="stage">
+      <div class="table-area">
+        <div class="pile left" id="pileLeft"><div class="cap"><b id="leftN">5</b>To go</div></div>
+        <div class="pile right" id="pileRight"><div class="cap"><b id="rightN">0</b>Done · <span id="shakyN">0</span> shaky</div></div>
+        <div class="stack" id="cardStack">
+          <div class="under" style="transform:translate(6px,8px) rotate(1.2deg)"></div>
+          <div class="under" style="transform:translate(3px,4px) rotate(.6deg)"></div>
+        </div>
+        <div class="levelup" id="levelup">+1 level</div>
+      </div>
+      <div class="rate" id="rate" style="visibility:hidden">
+        <button class="btn" data-r="again">Again<small><kbd>1</kbd> 10 min</small></button>
+        <button class="btn" data-r="hard">Hard<small><kbd>2</kbd> 1 day</small></button>
+        <button class="btn" data-r="good">Medium<small><kbd>3</kbd> 2 days</small></button>
+        <button class="btn primary" data-r="easy">Easy<small><kbd style="background:none;color:#fff;border-color:rgba(255,255,255,.5)">4</kbd> 4 days</small></button>
+      </div>
+    </div>
+    <div class="tryme" id="tryme">Click the card to flip it</div>
+  </section>
+</div>
+
+<!-- ============ 3 ============ -->
+<div class="label"><b>3 · Session done</b>A short wrap-up of what moved, instead of a generic "Session complete".</div>
+<ul class="note">
+  <li>Little card chips drop into the five levels; ones that moved up this session are outlined in gold.</li>
+  <li>The stamp animates once. No confetti, no trophies.</li>
+</ul>
+<div class="win">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <section class="main">
+    <div class="toolbar" style="padding-left:92px"><button class="btn ghost">‹ Microbio</button></div>
+    <div class="wrapup">
+      <div class="stamp">5-day<br>streak</div>
+      <div><h2>11 cards, 6 minutes</h2><p>4 cards moved up a level. Today's goal is done.</p></div>
+      <div class="moves">
+        <div class="box"><div class="cards"><i style="background:var(--l1)"></i><i style="background:var(--l1);animation-delay:.05s"></i></div><b>New</b><span>2</span></div>
+        <div class="box"><div class="cards"><i style="background:var(--l2);animation-delay:.1s"></i><i class="new" style="background:var(--l2);animation-delay:.15s"></i><i style="background:var(--l2);animation-delay:.2s"></i></div><b>Level 2</b><span>3</span></div>
+        <div class="box"><div class="cards"><i class="new" style="background:var(--l3);animation-delay:.25s"></i><i class="new" style="background:var(--l3);animation-delay:.3s"></i><i style="background:var(--l3);animation-delay:.35s"></i></div><b>Level 3</b><span>3</span></div>
+        <div class="box"><div class="cards"><i class="new" style="background:var(--l4);animation-delay:.4s"></i></div><b>Level 4</b><span>1</span></div>
+        <div class="box"><div class="cards"><i style="background:var(--l5);animation-delay:.45s"></i><i style="background:var(--l5);animation-delay:.5s"></i></div><b>Mastered</b><span>2</span></div>
+      </div>
+      <div class="statrow"><div><b>82%</b>right first time</div><div><b>7</b>best run</div><div><b>2</b>to see again tomorrow</div></div>
+      <div style="display:flex;gap:8px"><button class="btn">Back to Microbio</button><button class="btn primary">Study the 2 shaky cards</button></div>
+    </div>
+  </section>
+</div>
+
+<script>
+  // Tiny demo of the study motion. Not app code.
+  const deck = [
+    ['Presentation 1', 'Which organelle makes ATP?', 'Mitochondria', 2],
+    ['Presentation 2', 'What colour do Gram-positive bacteria stain?', 'Purple', 3],
+    ['Weeks 3–4 › Presentation 3', 'Which enzyme lets a retrovirus copy RNA into DNA?', 'Reverse transcriptase', 1],
+    ['Presentation 1', 'Name the rigid layer outside a bacterial cell membrane.', 'Cell wall (peptidoglycan)', 2],
+    ['Weeks 3–4 › Presentation 4', 'What are fungal cell walls mostly made of?', 'Chitin', 1],
+    ['Presentation 2', 'Which reagent decolourises the cells?', 'Alcohol or acetone', 4],
+  ];
+  let i = 0, done = 0, shaky = 0, run = 0, flipped = false, busy = false;
+  const stack = document.getElementById('cardStack');
+  const minis = (el, n) => { el.querySelectorAll('.mini').forEach(m => m.remove()); for (let k = 0; k < Math.min(n, 6); k++) { const m = document.createElement('div'); m.className = 'mini'; m.style.transform = `translate(${k*1.5}px, ${-k*3}px) rotate(${(k%2?1:-1)*k*.6}deg)`; el.prepend(m); } };
+  const lvl = n => '<span class="lvl">' + [1,2,3,4,5].map(k => `<i class="${k<=n?'on':''}"></i>`).join('') + '</span>';
+  function render() {
+    stack.querySelector('.card')?.remove();
+    document.getElementById('leftN').textContent = Math.max(0, deck.length - i - 1);
+    minis(document.getElementById('pileLeft'), Math.max(0, deck.length - i - 1));
+    minis(document.getElementById('pileRight'), done);
+    document.getElementById('rightN').textContent = done; document.getElementById('shakyN').textContent = shaky;
+    document.getElementById('prog').style.width = (i / deck.length * 100) + '%';
+    document.getElementById('countLabel').textContent = i < deck.length ? `${i+1} of ${deck.length}` : 'Done';
+    if (i >= deck.length) { document.getElementById('tryme').textContent = 'That\'s the demo. Frame 3 shows the wrap-up screen. Reload to try again.'; return; }
+    const [from, q, a, l] = deck[i];
+    const c = document.createElement('div'); c.className = 'card deal';
+    c.innerHTML = `<div class="face"><div class="from"><span>${from}</span>${lvl(l)}</div><div class="q">${q}</div><div class="hint">Click or press space to flip</div></div>
+                   <div class="face back"><div class="from"><span>${from}</span>${lvl(l)}</div><div class="q">${a}</div><div class="hint">How well did you know it?</div></div>`;
+    c.onclick = flip; stack.append(c); flipped = false; document.getElementById('rate').style.visibility = 'hidden';
+  }
+  function flip() { if (busy) return; const c = stack.querySelector('.card'); if (!c) return; flipped = !flipped; c.classList.toggle('flipped', flipped); document.getElementById('rate').style.visibility = flipped ? 'visible' : 'hidden'; document.getElementById('tryme').textContent = flipped ? 'Now rate it: buttons or keys 1–4' : 'Click the card to flip it'; }
+  function rate(r) {
+    if (!flipped || busy) return; busy = true;
+    const c = stack.querySelector('.card'); const cls = r === 'again' ? 'fly-back' : r === 'hard' ? 'fly-right' : 'fly-right';
+    c.style.transform = 'rotateY(180deg)'; c.classList.remove('flipped', 'deal'); void c.offsetWidth; c.classList.add(cls);
+    const combo = document.getElementById('combo');
+    if (r === 'again') { run = 0; deck.push(deck[i]); } else { run = r === 'hard' ? 0 : run + 1; done++; if (r === 'hard') shaky++; }
+    if (r === 'good' || r === 'easy') { const lu = document.getElementById('levelup'); lu.classList.remove('go'); void lu.offsetWidth; lu.classList.add('go'); }
+    combo.textContent = `${run} in a row`; combo.classList.toggle('show', run >= 3);
+    setTimeout(() => { i++; busy = false; render(); const rn = document.getElementById('rightN'); rn.classList.remove('bump'); void rn.offsetWidth; rn.classList.add('bump'); }, 520);
+  }
+  document.querySelectorAll('#rate .btn').forEach(b => b.onclick = () => rate(b.dataset.r));
+  addEventListener('keydown', e => { if (e.code === 'Space') { e.preventDefault(); flip(); } const m = { '1': 'again', '2': 'hard', '3': 'good', '4': 'easy' }[e.key]; if (m) rate(m); });
+  render();
+</script>
+</body>
+</html>

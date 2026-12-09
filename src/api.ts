@@ -10,7 +10,6 @@ export type AppHealth = {
 
 async function request<T>(input: string, init?: RequestInit): Promise<T> {
   const response = await fetch(input, {
-    credentials: 'include',
     ...init,
     headers: {
       ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
@@ -34,25 +33,11 @@ async function request<T>(input: string, init?: RequestInit): Promise<T> {
 }
 
 export function getSession() {
-  return request<{ user: AuthUser | null }>('/api/auth/session')
+  return request<{ user: AuthUser }>('/api/session')
 }
 
 export function fetchHealth() {
   return request<AppHealth>('/api/health')
-}
-
-export function register(payload: { email: string; name: string; password: string }) {
-  return request<{ user: AuthUser }>('/api/auth/register', {
-    body: JSON.stringify(payload),
-    method: 'POST',
-  })
-}
-
-export function login(payload: { email: string; password: string }) {
-  return request<{ user: AuthUser }>('/api/auth/login', {
-    body: JSON.stringify(payload),
-    method: 'POST',
-  })
 }
 
 export function fetchRemoteState() {
@@ -64,4 +49,18 @@ export function saveRemoteState(state: AppState) {
     body: JSON.stringify({ state }),
     method: 'PUT',
   })
+}
+
+// Card pictures are uploaded as files and referenced by URL, so the deck data stays small.
+export async function uploadImage(image: Blob) {
+  const response = await fetch('/api/images', {
+    body: image,
+    headers: { 'Content-Type': image.type || 'application/octet-stream' },
+    method: 'POST',
+  })
+  const data = (await response.json().catch(() => null)) as { error?: string; url?: string } | null
+  if (!response.ok || !data?.url) {
+    throw new Error(data?.error ?? 'Could not save that picture.')
+  }
+  return data.url
 }

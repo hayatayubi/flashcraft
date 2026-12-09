@@ -1,66 +1,77 @@
 import { startTransition, useEffect, useEffectEvent, useRef, useState } from 'react'
 import './App.css'
+import { checkAnswer, type AnswerCheck, type DiffPart } from './answer'
 import {
   fetchHealth,
   fetchRemoteState,
   getSession,
-  login,
-  register,
   saveRemoteState,
+  uploadImage,
 } from './api'
+import {
+  childDecks,
+  childFolders,
+  folderOptions,
+  folderPath,
+  repairFolders,
+  subtreeDecks,
+  subtreeFolderIds,
+} from './folders'
 import { createSeedState } from './seed'
-import { applyReviewResult, buildStudyQueue, formatRelativeReview, isDue } from './study'
-import type { AppState, AuthUser, Card, Deck, ReviewRating } from './types'
+import {
+  LEVEL_NAMES,
+  backfillActivity,
+  levelCounts,
+  localDayKey,
+  masteredPercent,
+  masteryLevel,
+  nextReviewLabel,
+  nextReviewText,
+  streakInfo,
+  timeAgo,
+  type Level,
+} from './progress'
+import { applyReviewResult, buildMixQueue, buildStudyQueue, isDue } from './study'
+import type { AppState, AuthUser, Card, Deck, Folder, MixMode, ReviewRating } from './types'
 
 const STORAGE_KEY = 'flashcraft-local-state-v3'
 const THEME_STORAGE_KEY = 'flashcraft-theme'
 
-function normalizeAnswer(value: string): string {
-  return value
-    .toLowerCase()
-    .trim()
-    .replace(/\s+/g, ' ')
-    .replace(/[^\p{L}\p{N}\s]/gu, '')
-}
-
-function isAnswerCorrect(typed: string, correct: string): boolean {
-  const a = normalizeAnswer(typed)
-  const b = normalizeAnswer(correct)
-  if (!a || !b) return false
-  return a === b
-}
-
 type ThemeId = 'pink' | 'blue' | 'green' | 'red' | 'white'
 
-type ThemeOption = {
-  id: ThemeId
-  name: string
-  blurb: string
-  swatch: [string, string, string]
-}
-
-const THEMES: ThemeOption[] = [
-  { id: 'pink', name: 'Blossom', blurb: 'The original, warm pink', swatch: ['#fff5fb', '#ffb6dd', '#d94c97'] },
-  { id: 'blue', name: 'Tide', blurb: 'Cool blue, calm focus', swatch: ['#eef5ff', '#93c5fd', '#3b82f6'] },
-  { id: 'green', name: 'Sprout', blurb: 'Fresh green, easy on the eyes', swatch: ['#effaf3', '#86efac', '#10b981'] },
-  { id: 'red', name: 'Ember', blurb: 'Bold red, high energy', swatch: ['#fff4f4', '#fca5a5', '#ef4444'] },
-  { id: 'white', name: 'Paper', blurb: 'Minimal grayscale', swatch: ['#fbfbfc', '#e5e7eb', '#4b5563'] },
+// Themes only change the accent colour; the rest of the app stays the same.
+const THEMES: Array<{ accent: string; id: ThemeId; name: string }> = [
+  { accent: '#c43f7e', id: 'pink', name: 'Blossom' },
+  { accent: '#2f6bd1', id: 'blue', name: 'Tide' },
+  { accent: '#1d8659', id: 'green', name: 'Sprout' },
+  { accent: '#c4412f', id: 'red', name: 'Ember' },
+  { accent: '#4f5560', id: 'white', name: 'Graphite' },
 ]
+
+const GOAL_OPTIONS = [10, 20, 30, 50]
 
 function loadTheme(): ThemeId {
   try {
     const stored = localStorage.getItem(THEME_STORAGE_KEY)
     if (stored && THEMES.some((t) => t.id === stored)) return stored as ThemeId
-  } catch {}
+  } catch {
+    // Storage can be unavailable; fall back to the default theme.
+  }
   return 'pink'
 }
 
-type Screen = 'deck' | 'decks' | 'settings' | 'study'
-type AuthMode = 'login' | 'register'
+type Screen = 'deck' | 'decks' | 'due' | 'folder' | 'settings' | 'study'
 type SyncStatus = 'error' | 'idle' | 'saved' | 'saving'
 
 type DeckDraft = {
   description: string
+  folderId: string | null
+  title: string
+}
+
+type FolderDraft = {
+  description: string
+  parentId: string | null
   title: string
 }
 
@@ -70,17 +81,44 @@ type CardDraft = {
   imageUrls: string[]
 }
 
-type AuthDraft = {
-  email: string
-  name: string
-  password: string
-}
-
 type SessionStats = {
+  again: number
   easy: number
   good: number
   hard: number
   reviewed: number
+}
+
+type SessionInfo = {
+  bestRun: number
+  firstTry: Record<string, ReviewRating>
+  goalMetBefore: boolean
+  lastReviewAt: number
+  shaky: string[]
+  startLevels: Record<string, Level>
+  startedAt: number
+  studiedTodayBefore: boolean
+}
+
+function emptySessionInfo(): SessionInfo {
+  return {
+    bestRun: 0,
+    firstTry: {},
+    goalMetBefore: false,
+    lastReviewAt: 0,
+    shaky: [],
+    startLevels: {},
+    startedAt: 0,
+    studiedTodayBefore: false,
+  }
+}
+
+type StudyContext = {
+  deckIds: string[]
+  kind: 'deck' | 'mix'
+  mixMode: MixMode
+  returnTo: { id: string | null; screen: 'deck' | 'decks' | 'due' | 'folder' }
+  title: string
 }
 
 type ToastState = {
@@ -92,9 +130,18 @@ type ToastState = {
   duration?: number
 }
 
-function emptyDeckDraft(): DeckDraft {
+function emptyDeckDraft(folderId: string | null = null): DeckDraft {
   return {
     description: '',
+    folderId,
+    title: '',
+  }
+}
+
+function emptyFolderDraft(parentId: string | null = null): FolderDraft {
+  return {
+    description: '',
+    parentId,
     title: '',
   }
 }
@@ -109,11 +156,16 @@ function emptyCardDraft(): CardDraft {
 
 function emptySessionStats(): SessionStats {
   return {
+    again: 0,
     easy: 0,
     good: 0,
     hard: 0,
     reviewed: 0,
   }
+}
+
+function plural(count: number, word: string) {
+  return `${count} ${word}${count === 1 ? '' : 's'}`
 }
 
 function normalizeCard(card: Partial<Card> & { id: string; deckId: string; front: string; back: string }): Card {
@@ -147,6 +199,39 @@ function normalizeCard(card: Partial<Card> & { id: string; deckId: string; front
   }
 }
 
+/** Fills in anything older saves are missing (e.g. folders) so the rest of the app can rely on it. */
+function normalizeState(raw: Partial<AppState>): AppState {
+  const folders = repairFolders(
+    (Array.isArray(raw.folders) ? raw.folders : []).map((folder) => ({
+      createdAt: folder.createdAt ?? new Date().toISOString(),
+      description: folder.description ?? '',
+      id: folder.id,
+      parentId: typeof folder.parentId === 'string' ? folder.parentId : null,
+      title: folder.title ?? 'Untitled folder',
+      updatedAt: folder.updatedAt ?? new Date().toISOString(),
+    })),
+  )
+  const folderIds = new Set(folders.map((folder) => folder.id))
+  const decks = (Array.isArray(raw.decks) ? raw.decks : []).map((deck) => ({
+    ...deck,
+    folderId: typeof deck.folderId === 'string' && folderIds.has(deck.folderId) ? deck.folderId : null,
+  }))
+  const cards = (
+    (Array.isArray(raw.cards) ? raw.cards : []) as Array<
+      Partial<Card> & { id: string; deckId: string; front: string; back: string }
+    >
+  ).map(normalizeCard)
+
+  return {
+    activeDeckId: typeof raw.activeDeckId === 'string' ? raw.activeDeckId : null,
+    activity: raw.activity && typeof raw.activity === 'object' ? raw.activity : backfillActivity(cards),
+    cards,
+    dailyGoal: typeof raw.dailyGoal === 'number' && raw.dailyGoal > 0 ? raw.dailyGoal : 20,
+    decks,
+    folders,
+  }
+}
+
 function loadLocalState(): AppState {
   if (typeof window === 'undefined') {
     return createSeedState()
@@ -161,58 +246,90 @@ function loadLocalState(): AppState {
       return createSeedState()
     }
 
-    return {
-      activeDeckId:
-        typeof parsed.activeDeckId === 'string' || parsed.activeDeckId === null
-          ? parsed.activeDeckId
-          : parsed.decks[0]?.id ?? null,
-      cards: (parsed.cards as Array<Partial<Card> & { id: string; deckId: string; front: string; back: string }>).map(
-        normalizeCard,
-      ),
-      decks: parsed.decks as Deck[],
-    }
+    return normalizeState(parsed)
   } catch {
     return createSeedState()
   }
 }
 
-function readFileAsDataUrl(file: File) {
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        resolve(reader.result)
-      } else {
-        reject(new Error('Could not read the selected image.'))
-      }
-    }
-    reader.onerror = () => reject(new Error('Could not read the selected image.'))
-    reader.readAsDataURL(file)
-  })
+/**
+ * Older versions stored pictures inside the deck data, which could push saves past the size limit.
+ * Move any of those into separate picture files. Pictures that fail to move are left as they were.
+ */
+async function moveInlineImages(state: AppState) {
+  let changed = false
+  const cards = await Promise.all(
+    state.cards.map(async (card) => {
+      if (!card.imageUrls.some((url) => url.startsWith('data:'))) return card
+      const imageUrls = await Promise.all(
+        card.imageUrls.map(async (url) => {
+          if (!url.startsWith('data:')) return url
+          try {
+            const blob = await (await fetch(url)).blob()
+            const saved = await uploadImage(blob)
+            changed = true
+            return saved
+          } catch {
+            return url
+          }
+        }),
+      )
+      return { ...card, imageUrls }
+    }),
+  )
+  return { changed, state: { ...state, cards } }
 }
 
-function readFilesAsDataUrls(files: File[]) {
-  return Promise.all(files.map((file) => readFileAsDataUrl(file)))
+function DiffText({ parts, mark }: { mark: 'extra' | 'missing'; parts: DiffPart[] }) {
+  return (
+    <>
+      {parts.map((part, index) =>
+        part.kind === mark ? (
+          <span key={index} className={mark === 'missing' ? 'diff-ins' : 'diff-del'}>
+            {part.text}
+          </span>
+        ) : (
+          <span key={index}>{part.text}</span>
+        ),
+      )}
+    </>
+  )
+}
+
+function Sheet({ children, onClose, wide = false }: { children: React.ReactNode; onClose: () => void; wide?: boolean }) {
+  return (
+    <div
+      className="sheet-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose()
+      }}
+    >
+      <div className={wide ? 'sheet wide' : 'sheet'} role="dialog" aria-modal="true">
+        {children}
+      </div>
+    </div>
+  )
 }
 
 function App() {
   const initialState = loadLocalState()
   const cardImageRef = useRef<HTMLInputElement | null>(null)
   const hasHydratedAccountRef = useRef(false)
-  const toastIdRef = useRef(0)
 
   const [decks, setDecks] = useState<Deck[]>(initialState.decks)
   const [cards, setCards] = useState<Card[]>(initialState.cards)
+  const [folders, setFolders] = useState<Folder[]>(initialState.folders)
   const [activeDeckId, setActiveDeckId] = useState<string | null>(initialState.activeDeckId)
+  const [activity, setActivity] = useState<Record<string, number>>(initialState.activity)
+  const [dailyGoal, setDailyGoal] = useState(initialState.dailyGoal)
+  const [expandedFolders, setExpandedFolders] = useState<string[]>([])
+  const [activeFolderId, setActiveFolderId] = useState<string | null>(null)
   const [screen, setScreen] = useState<Screen>('decks')
 
-  const [authResolved, setAuthResolved] = useState(false)
+  const [loaded, setLoaded] = useState(false)
   const [sessionReady, setSessionReady] = useState(false)
   const [sessionUser, setSessionUser] = useState<AuthUser | null>(null)
-  const [authMode, setAuthMode] = useState<AuthMode>('register')
-  const [authDraft, setAuthDraft] = useState<AuthDraft>({ email: '', name: '', password: '' })
-  const [authBusy, setAuthBusy] = useState(false)
-  const [authError, setAuthError] = useState('')
+  const [loadError, setLoadError] = useState('')
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle')
   const [theme, setTheme] = useState<ThemeId>(() => loadTheme())
 
@@ -220,31 +337,50 @@ function App() {
     document.documentElement.dataset.theme = theme
     try {
       localStorage.setItem(THEME_STORAGE_KEY, theme)
-    } catch {}
+    } catch {
+      // Storage can be unavailable; the theme still applies for this session.
+    }
   }, [theme])
 
   const [deckDraft, setDeckDraft] = useState<DeckDraft>(emptyDeckDraft())
   const [deckEditorId, setDeckEditorId] = useState<string | null>(null)
   const [deckComposerOpen, setDeckComposerOpen] = useState(false)
 
+  const [folderDraft, setFolderDraft] = useState<FolderDraft>(emptyFolderDraft())
+  const [folderEditorId, setFolderEditorId] = useState<string | null>(null)
+  const [folderComposerOpen, setFolderComposerOpen] = useState(false)
+
+  const [selection, setSelection] = useState<string[]>([])
+  const [mixMode, setMixMode] = useState<MixMode>('all')
+
   const [cardDraft, setCardDraft] = useState<CardDraft>(emptyCardDraft())
   const [cardEditorId, setCardEditorId] = useState<string | null>(null)
   const [cardComposerOpen, setCardComposerOpen] = useState(false)
+  const [cardImagesBusy, setCardImagesBusy] = useState(false)
   const [cardSearch, setCardSearch] = useState('')
   const [previewCardId, setPreviewCardId] = useState<string | null>(null)
   const [previewRevealed, setPreviewRevealed] = useState(false)
 
+  const [studyContext, setStudyContext] = useState<StudyContext | null>(null)
   const [studyQueue, setStudyQueue] = useState<string[]>([])
   const [studyIndex, setStudyIndex] = useState(0)
   const [revealed, setRevealed] = useState(false)
   const [sessionStats, setSessionStats] = useState<SessionStats>(emptySessionStats())
   const [typedAnswer, setTypedAnswer] = useState('')
-  const [answerCorrect, setAnswerCorrect] = useState<boolean | null>(null)
+  const [answerCheck, setAnswerCheck] = useState<AnswerCheck | null>(null)
+  const [sessionInfo, setSessionInfo] = useState<SessionInfo>(emptySessionInfo())
+  const [leaving, setLeaving] = useState<'back' | 'done' | null>(null)
+  const [run, setRun] = useState(0)
+  const [levelUpKey, setLevelUpKey] = useState(0)
+  const [doneBump, setDoneBump] = useState(0)
+  const [stageWidth, setStageWidth] = useState(1000)
+  const stageRef = useRef<HTMLDivElement | null>(null)
 
   const [toast, setToast] = useState<ToastState | null>(null)
 
   const activeDeck =
     activeDeckId === null ? null : decks.find((deck) => deck.id === activeDeckId) ?? decks[0] ?? null
+  const activeFolder = activeFolderId ? folders.find((folder) => folder.id === activeFolderId) ?? null : null
   const deckCards = activeDeck ? cards.filter((card) => card.deckId === activeDeck.id) : []
   const filteredDeckCards = (() => {
     const query = cardSearch.trim().toLowerCase()
@@ -260,44 +396,47 @@ function App() {
 
   const currentCardId = studyQueue[studyIndex]
   const currentCard = currentCardId ? cards.find((card) => card.id === currentCardId) ?? null : null
+  const currentCardDeck = currentCard ? decks.find((deck) => deck.id === currentCard.deckId) ?? null : null
   const previewCard = previewCardId ? cards.find((card) => card.id === previewCardId) ?? null : null
   const sessionComplete = studyQueue.length > 0 && !currentCard
-  const studyProgress = studyQueue.length ? Math.min(100, Math.round((studyIndex / studyQueue.length) * 100)) : 0
 
   function pushToast(
     message: string,
     tone: ToastState['tone'] = 'success',
     options?: Pick<ToastState, 'actionLabel' | 'duration' | 'onAction'>,
   ) {
-    toastIdRef.current += 1
-    setToast({
+    setToast((current) => ({
       actionLabel: options?.actionLabel,
       duration: options?.duration,
-      id: toastIdRef.current,
+      id: (current?.id ?? 0) + 1,
       message,
       onAction: options?.onAction,
       tone,
-    })
+    }))
   }
 
   function applyAppState(state: AppState) {
     setDecks(state.decks)
-    setCards(state.cards.map((card) => normalizeCard(card)))
+    setCards(state.cards)
+    setFolders(state.folders)
     setActiveDeckId(state.activeDeckId)
+    setActivity(state.activity)
+    setDailyGoal(state.dailyGoal)
     setDeckComposerOpen(false)
   }
 
   async function hydrateSignedInUser(user: AuthUser) {
     setSessionUser(user)
     setSessionReady(false)
-    setAuthError('')
+    setLoadError('')
 
     const localState = loadLocalState()
     const remote = await fetchRemoteState()
-    const nextState = remote.state ?? localState
+    const loaded = remote.state ? normalizeState(remote.state) : localState
+    const { changed, state: nextState } = await moveInlineImages(loaded)
     applyAppState(nextState)
 
-    if (!remote.state) {
+    if (!remote.state || changed) {
       await saveRemoteState(nextState)
     }
 
@@ -310,13 +449,11 @@ function App() {
     try {
       await fetchHealth()
       const session = await getSession()
-      if (session.user) {
-        await hydrateSignedInUser(session.user)
-      }
+      await hydrateSignedInUser(session.user)
     } catch {
-      setAuthError('Could not reach the local account server. Start the dev server and try again.')
+      setLoadError('Flashcraft could not open its saved decks. Quit the app and open it again.')
     } finally {
-      setAuthResolved(true)
+      setLoaded(true)
     }
   })
 
@@ -327,15 +464,22 @@ function App() {
   }, [])
 
   useEffect(() => {
-    window.localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({
-        activeDeckId: activeDeck?.id ?? null,
-        cards,
-        decks,
-      } satisfies AppState),
-    )
-  }, [activeDeck, cards, decks])
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          activeDeckId: activeDeck?.id ?? null,
+          activity,
+          cards,
+          dailyGoal,
+          decks,
+          folders,
+        } satisfies AppState),
+      )
+    } catch {
+      // The browser copy is only a backup; the app's own data file is the real save.
+    }
+  }, [activeDeck, activity, cards, dailyGoal, decks, folders])
 
   useEffect(() => {
     if (!sessionUser || !sessionReady || !hasHydratedAccountRef.current) return
@@ -345,8 +489,11 @@ function App() {
       try {
         await saveRemoteState({
           activeDeckId: activeDeck?.id ?? null,
+          activity,
           cards,
+          dailyGoal,
           decks,
+          folders,
         })
         setSyncStatus('saved')
       } catch {
@@ -355,7 +502,7 @@ function App() {
     }, 600)
 
     return () => window.clearTimeout(timeout)
-  }, [activeDeck, cards, decks, sessionReady, sessionUser])
+  }, [activeDeck, activity, cards, dailyGoal, decks, folders, sessionReady, sessionUser])
 
   useEffect(() => {
     if (!toast) return
@@ -366,61 +513,193 @@ function App() {
   useEffect(() => {
     const titleBase = 'Flashcraft'
     const nextTitle =
-      screen === 'study' && activeDeck
-        ? `${activeDeck.title} • Study • ${titleBase}`
+      screen === 'study' && studyContext
+        ? `${studyContext.title} • Study • ${titleBase}`
         : screen === 'deck' && activeDeck
           ? `${activeDeck.title} • ${titleBase}`
-          : `My Decks • ${titleBase}`
+          : screen === 'folder' && activeFolder
+            ? `${activeFolder.title} • ${titleBase}`
+            : screen === 'due'
+              ? `Due Today • ${titleBase}`
+              : screen === 'settings'
+                ? `Settings • ${titleBase}`
+                : `All Decks • ${titleBase}`
     document.title = nextTitle
-  }, [activeDeck, screen])
+  }, [activeDeck, activeFolder, screen, studyContext])
+
+  // ---------- Navigation ----------
+
+  function closeComposers() {
+    setDeckComposerOpen(false)
+    setDeckEditorId(null)
+    setFolderComposerOpen(false)
+    setFolderEditorId(null)
+  }
+
+  function goHome() {
+    closeComposers()
+    setSelection([])
+    setScreen('decks')
+  }
+
+  function goTo(next: 'due' | 'settings') {
+    closeComposers()
+    setSelection([])
+    setScreen(next)
+  }
+
+  function toggleFolderOpen(folderId: string) {
+    setExpandedFolders((current) =>
+      current.includes(folderId) ? current.filter((id) => id !== folderId) : [...current, folderId],
+    )
+  }
+
+  function openFolder(folderId: string) {
+    closeComposers()
+    setActiveFolderId(folderId)
+    setSelection([])
+    setScreen('folder')
+  }
+
+  function goToFolderOrHome(folderId: string | null) {
+    if (folderId && folders.some((folder) => folder.id === folderId)) openFolder(folderId)
+    else goHome()
+  }
+
+  function openDeck(deckId: string) {
+    closeComposers()
+    setActiveDeckId(deckId)
+    setSelection([])
+    setScreen('deck')
+    setCardComposerOpen(false)
+    setCardEditorId(null)
+    setCardSearch('')
+  }
+
+  // ---------- Folders ----------
+
+  function folderStats(folderId: string) {
+    const folderDecks = subtreeDecks(decks, folders, folderId)
+    const deckIds = new Set(folderDecks.map((deck) => deck.id))
+    const folderCards = cards.filter((card) => deckIds.has(card.deckId))
+    return {
+      cardCount: folderCards.length,
+      deckCount: folderDecks.length,
+      dueCount: folderCards.filter((card) => isDue(card)).length,
+      subfolderCount: subtreeFolderIds(folders, folderId).size - 1,
+    }
+  }
+
+  function openNewFolderComposer(parentId: string | null) {
+    setDeckComposerOpen(false)
+    setFolderEditorId(null)
+    setFolderDraft(emptyFolderDraft(parentId))
+    setFolderComposerOpen(true)
+  }
+
+  function openFolderEditor(folder: Folder) {
+    setDeckComposerOpen(false)
+    setFolderEditorId(folder.id)
+    setFolderDraft({ description: folder.description, parentId: folder.parentId, title: folder.title })
+    setFolderComposerOpen(true)
+  }
+
+  function handleSaveFolder(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!folderDraft.title.trim()) return
+
+    const timestamp = new Date().toISOString()
+    const previous = folderEditorId ? folders.find((folder) => folder.id === folderEditorId) ?? null : null
+    // Never let a folder end up inside itself.
+    const parentId =
+      folderEditorId && folderDraft.parentId && subtreeFolderIds(folders, folderEditorId).has(folderDraft.parentId)
+        ? (previous?.parentId ?? null)
+        : folderDraft.parentId
+
+    const nextFolder: Folder = {
+      createdAt: previous?.createdAt ?? timestamp,
+      description: folderDraft.description.trim(),
+      id: folderEditorId ?? crypto.randomUUID(),
+      parentId,
+      title: folderDraft.title.trim(),
+      updatedAt: timestamp,
+    }
+
+    setFolders((current) =>
+      folderEditorId ? current.map((folder) => (folder.id === folderEditorId ? nextFolder : folder)) : [...current, nextFolder],
+    )
+    setFolderComposerOpen(false)
+    setFolderEditorId(null)
+    pushToast(folderEditorId ? 'Folder saved.' : 'Folder created.')
+    if (!folderEditorId) openFolder(nextFolder.id)
+  }
+
+  function handleDeleteFolder(folderId: string) {
+    const target = folders.find((folder) => folder.id === folderId)
+    if (!target) return
+    const parent = target.parentId ? folders.find((folder) => folder.id === target.parentId) ?? null : null
+    const confirmed = window.confirm(
+      `Delete the folder "${target.title}"?\n\nIts decks and folders move up into ${parent ? `"${parent.title}"` : 'My Decks'}. No cards are deleted.`,
+    )
+    if (!confirmed) return
+
+    const movedFolderIds = folders.filter((folder) => folder.parentId === folderId).map((folder) => folder.id)
+    const movedDeckIds = decks.filter((deck) => deck.folderId === folderId).map((deck) => deck.id)
+
+    setFolders((current) =>
+      current
+        .filter((folder) => folder.id !== folderId)
+        .map((folder) => (folder.parentId === folderId ? { ...folder, parentId: target.parentId } : folder)),
+    )
+    setDecks((current) => current.map((deck) => (deck.folderId === folderId ? { ...deck, folderId: target.parentId } : deck)))
+    closeComposers()
+    if (target.parentId) {
+      setActiveFolderId(target.parentId)
+      setSelection([])
+      setScreen('folder')
+    } else {
+      setScreen('decks')
+    }
+
+    pushToast('Folder deleted.', 'info', {
+      actionLabel: 'Undo',
+      duration: 5000,
+      onAction: () => {
+        setFolders((current) => [
+          ...current.map((folder) => (movedFolderIds.includes(folder.id) ? { ...folder, parentId: folderId } : folder)),
+          target,
+        ])
+        setDecks((current) => current.map((deck) => (movedDeckIds.includes(deck.id) ? { ...deck, folderId } : deck)))
+        setActiveFolderId(folderId)
+        setSelection([])
+        setScreen('folder')
+      },
+    })
+  }
+
+  // ---------- Decks ----------
 
   function resetDeckComposer() {
     setDeckEditorId(null)
     setDeckDraft(emptyDeckDraft())
   }
 
-  function openDeck(deckId: string) {
-    setActiveDeckId(deckId)
-    setScreen('deck')
-    setCardComposerOpen(false)
-    setCardEditorId(null)
-  }
-
-  function openNewDeckComposer() {
-    resetDeckComposer()
+  function openNewDeckComposer(folderId: string | null) {
+    setFolderComposerOpen(false)
+    setDeckEditorId(null)
+    setDeckDraft(emptyDeckDraft(folderId))
     setDeckComposerOpen(true)
   }
 
   function openDeckEditor(deck: Deck) {
+    setFolderComposerOpen(false)
     setDeckEditorId(deck.id)
     setDeckDraft({
       description: deck.description,
+      folderId: deck.folderId,
       title: deck.title,
     })
     setDeckComposerOpen(true)
-    setScreen('deck')
-    setActiveDeckId(deck.id)
-  }
-
-  async function handleAuthSubmit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setAuthBusy(true)
-    setAuthError('')
-
-    try {
-      const result =
-        authMode === 'register'
-          ? await register(authDraft)
-          : await login({ email: authDraft.email, password: authDraft.password })
-      await hydrateSignedInUser(result.user)
-      setScreen('decks')
-      setAuthDraft({ email: authDraft.email, name: '', password: '' })
-    } catch (error) {
-      setAuthError(error instanceof Error ? error.message : 'Authentication failed.')
-    } finally {
-      setAuthBusy(false)
-      setAuthResolved(true)
-    }
   }
 
   function handleSaveDeck(event: React.FormEvent<HTMLFormElement>) {
@@ -436,6 +715,7 @@ function App() {
       dailyGoal: previousDeck?.dailyGoal ?? 12,
       description: deckDraft.description.trim(),
       examDate: previousDeck?.examDate ?? null,
+      folderId: deckDraft.folderId,
       id: deckEditorId ?? crypto.randomUUID(),
       tags: previousDeck?.tags ?? [],
       title: deckDraft.title.trim(),
@@ -467,9 +747,8 @@ function App() {
     setDecks(remainingDecks)
     setCards((current) => current.filter((card) => card.deckId !== deckId))
     setActiveDeckId(remainingDecks[0]?.id ?? null)
-    setScreen('decks')
-    setDeckComposerOpen(false)
     resetDeckComposer()
+    goToFolderOrHome(targetDeck.folderId)
     pushToast('Deck deleted.', 'info', {
       actionLabel: 'Undo',
       duration: 5000,
@@ -481,6 +760,8 @@ function App() {
       },
     })
   }
+
+  // ---------- Cards ----------
 
   function resetCardComposer() {
     setCardEditorId(null)
@@ -509,7 +790,7 @@ function App() {
 
   function handleSaveCard(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!activeDeck || !cardDraft.front.trim() || !cardDraft.back.trim()) return
+    if (!activeDeck || !cardDraft.front.trim() || !cardDraft.back.trim() || cardImagesBusy) return
 
     const timestamp = new Date().toISOString()
     const previousCard = cardEditorId ? cards.find((card) => card.id === cardEditorId) ?? null : null
@@ -570,15 +851,17 @@ function App() {
     const files = event.target.files ? [...event.target.files] : []
     if (!files.length) return
 
+    setCardImagesBusy(true)
     try {
-      const dataUrls = await readFilesAsDataUrls(files)
+      const urls = await Promise.all(files.map((file) => uploadImage(file)))
       setCardDraft((current) => ({
         ...current,
-        imageUrls: [...current.imageUrls, ...dataUrls],
+        imageUrls: [...current.imageUrls, ...urls],
       }))
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : 'Could not load the selected image.')
+      pushToast(error instanceof Error ? error.message : 'Could not add that picture.', 'error')
     } finally {
+      setCardImagesBusy(false)
       if (cardImageRef.current) {
         cardImageRef.current.value = ''
       }
@@ -590,82 +873,190 @@ function App() {
       ...current,
       imageUrls: current.imageUrls.filter((_, index) => index !== indexToRemove),
     }))
-    if (cardImageRef.current) {
-      cardImageRef.current.value = ''
+  }
+
+  // ---------- Studying ----------
+
+  function beginStudy(context: StudyContext, queue: string[]) {
+    closeComposers()
+    setSelection([])
+    setStudyContext(context)
+    setScreen('study')
+    const startLevels: Record<string, Level> = {}
+    for (const card of cards) {
+      if (queue.includes(card.id)) startLevels[card.id] = masteryLevel(card)
     }
+    const todayCount = activity[localDayKey()] ?? 0
+    startTransition(() => {
+      setStudyQueue(queue)
+      setStudyIndex(0)
+      setRevealed(false)
+      setTypedAnswer('')
+      setAnswerCheck(null)
+      setSessionStats(emptySessionStats())
+      setLeaving(null)
+      setRun(0)
+      setSessionInfo({
+        ...emptySessionInfo(),
+        goalMetBefore: todayCount >= dailyGoal,
+        lastReviewAt: Date.now(),
+        startLevels,
+        startedAt: Date.now(),
+        studiedTodayBefore: todayCount > 0,
+      })
+    })
   }
 
   function startStudySession(deckId: string) {
+    const deck = decks.find((entry) => entry.id === deckId)
+    if (!deck) return
     const dueQueue = buildStudyQueue(cards, deckId, 'due')
     const nextQueue = dueQueue.length > 0 ? dueQueue : buildStudyQueue(cards, deckId, 'mixed')
 
     setActiveDeckId(deckId)
-    setScreen('study')
-    startTransition(() => {
-      setStudyQueue(nextQueue)
-      setStudyIndex(0)
-      setRevealed(false)
-      setTypedAnswer('')
-      setAnswerCorrect(null)
-      setSessionStats(emptySessionStats())
-    })
+    beginStudy(
+      { deckIds: [deckId], kind: 'deck', mixMode: 'all', returnTo: { id: deckId, screen: 'deck' }, title: deck.title },
+      nextQueue,
+    )
   }
 
-  function handleReview(rating: Exclude<ReviewRating, 'again'>) {
-    if (!currentCard) return
+  function startMixSession(title: string, deckIds: string[], mode: MixMode, returnTo: StudyContext['returnTo']) {
+    beginStudy({ deckIds, kind: 'mix', mixMode: mode, returnTo, title }, buildMixQueue(cards, deckIds, mode))
+  }
 
-    setCards((current) =>
-      current.map((card) => (card.id === currentCard.id ? applyReviewResult(card, rating) : card)),
-    )
-    setSessionStats((current) => ({
-      ...current,
-      [rating]: current[rating] + 1,
-      reviewed: current.reviewed + 1,
+  function reviewShakyCards() {
+    if (!studyContext || !sessionInfo.shaky.length) return
+    beginStudy({ ...studyContext, kind: 'mix', title: `${studyContext.title} · Hard cards` }, [...sessionInfo.shaky])
+  }
+
+  function restartStudy() {
+    if (!studyContext) return
+    if (studyContext.kind === 'deck') {
+      startStudySession(studyContext.deckIds[0])
+      return
+    }
+    beginStudy(studyContext, buildMixQueue(cards, studyContext.deckIds, studyContext.mixMode))
+  }
+
+  function leaveStudy() {
+    const target = studyContext?.returnTo
+    if (target?.screen === 'deck' && target.id && decks.some((deck) => deck.id === target.id)) {
+      openDeck(target.id)
+    } else if (target?.screen === 'folder') {
+      goToFolderOrHome(target.id)
+    } else if (target?.screen === 'due') {
+      goTo('due')
+    } else {
+      goHome()
+    }
+  }
+
+  function handleReview(rating: ReviewRating) {
+    // Only rate a card whose answer is showing, whatever triggered this (a click, a key, or Return on a focused button).
+    if (!currentCard || leaving || !(revealed || answerCheck)) return
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+
+    const reviewed = currentCard
+    const updated = applyReviewResult(reviewed, rating)
+    const movedUp = rating !== 'again' && masteryLevel(updated) > masteryLevel(reviewed)
+    const nextRun = rating === 'good' || rating === 'easy' ? run + 1 : 0
+    const today = localDayKey()
+
+    setRun(nextRun)
+    if (movedUp) setLevelUpKey((key) => key + 1)
+    setActivity((current) => ({ ...current, [today]: (current[today] ?? 0) + 1 }))
+    setSessionInfo((info) => ({
+      ...info,
+      bestRun: Math.max(info.bestRun, nextRun),
+      firstTry: info.firstTry[reviewed.id] ? info.firstTry : { ...info.firstTry, [reviewed.id]: rating },
+      lastReviewAt: Date.now(),
+      shaky:
+        (rating === 'hard' || rating === 'again') && !info.shaky.includes(reviewed.id)
+          ? [...info.shaky, reviewed.id]
+          : info.shaky,
     }))
-    setStudyIndex((current) => current + 1)
-    setRevealed(false)
-    setTypedAnswer('')
-    setAnswerCorrect(null)
+    setLeaving(rating === 'again' ? 'back' : 'done')
+
+    // Let the card finish moving to its pile before the next one is dealt.
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    window.setTimeout(
+      () => {
+        setCards((current) => current.map((card) => (card.id === reviewed.id ? updated : card)))
+        // Cards you missed come back at the end of this session.
+        if (rating === 'again') {
+          setStudyQueue((queue) => [...queue, reviewed.id])
+        } else {
+          setDoneBump((key) => key + 1)
+        }
+        setSessionStats((current) => ({
+          ...current,
+          [rating]: current[rating] + 1,
+          reviewed: current.reviewed + 1,
+        }))
+        setStudyIndex((current) => current + 1)
+        setRevealed(false)
+        setTypedAnswer('')
+        setAnswerCheck(null)
+        setLeaving(null)
+      },
+      reduceMotion ? 0 : 430,
+    )
   }
 
   function handleCheckTypedAnswer(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!currentCard) return
-    setAnswerCorrect(isAnswerCorrect(typedAnswer, currentCard.back))
+    if (!currentCard || !typedAnswer.trim()) return
+    setAnswerCheck(checkAnswer(typedAnswer, currentCard.back))
     setRevealed(true)
   }
 
   const onWindowKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key === 'Escape' && previewCardId) {
+      event.preventDefault()
+      setPreviewCardId(null)
+      return
+    }
+
+    if (event.key === 'Escape' && (deckComposerOpen || folderComposerOpen || cardComposerOpen)) {
+      event.preventDefault()
+      closeComposers()
+      setCardComposerOpen(false)
+      setCardEditorId(null)
+      return
+    }
+
     const target = event.target as HTMLElement | null
     const isTypingTarget =
       target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement
 
-    if (screen !== 'study' || isTypingTarget) return
+    if (screen !== 'study' || isTypingTarget || previewCardId || leaving) return
 
     if (event.code === 'Space') {
       event.preventDefault()
       if (currentCard) {
         setRevealed((value) => !value)
       }
+      return
     }
 
-    if (!revealed || !currentCard) return
+    const ratingsShown = revealed || answerCheck !== null
+    if (!ratingsShown || !currentCard) return
 
-    if (event.key === '1') {
+    const ratings: Record<string, ReviewRating> = { '1': 'again', '2': 'hard', '3': 'good', '4': 'easy' }
+    const rating = ratings[event.key]
+    if (rating) {
       event.preventDefault()
-      handleReview('hard')
-    }
-
-    if (event.key === '2') {
-      event.preventDefault()
-      handleReview('good')
-    }
-
-    if (event.key === '3') {
-      event.preventDefault()
-      handleReview('easy')
+      handleReview(rating)
     }
   })
+
+  useEffect(() => {
+    const stage = stageRef.current
+    if (screen !== 'study' || !stage) return
+    const observer = new ResizeObserver(([entry]) => setStageWidth(entry.contentRect.width))
+    observer.observe(stage)
+    return () => observer.disconnect()
+  }, [screen])
 
   useEffect(() => {
     const listener = (event: KeyboardEvent) => onWindowKeyDown(event)
@@ -673,689 +1064,1345 @@ function App() {
     return () => window.removeEventListener('keydown', listener)
   }, [])
 
-  if (!authResolved) {
+  // ---------- Shared pieces of UI ----------
+
+  const todayCount = activity[localDayKey()] ?? 0
+  const streak = streakInfo(activity)
+
+  function cardsInDecks(deckIds: string[]) {
+    const scope = new Set(deckIds)
+    return cards.filter((card) => scope.has(card.deckId))
+  }
+
+  function lastStudied(scopeCards: Card[]) {
+    let latest: string | null = null
+    for (const card of scopeCards) {
+      if (card.lastReviewedAt && (!latest || card.lastReviewedAt > latest)) latest = card.lastReviewedAt
+    }
+    return latest
+  }
+
+  function renderIcon(name: 'check' | 'clock' | 'deck' | 'folder' | 'gear' | 'stack') {
+    const paths: Record<typeof name, React.ReactNode> = {
+      check: <path d="M4.5 10.5l3.5 3.5 7.5-8" strokeWidth="2" />,
+      clock: (
+        <>
+          <circle cx="10" cy="10" r="7" />
+          <path d="M10 6v4.3l2.8 1.7" />
+        </>
+      ),
+      deck: (
+        <>
+          <rect x="3" y="6" width="12" height="10" rx="1.6" />
+          <path d="M6 3.5h9.5A1.5 1.5 0 0 1 17 5v8" />
+        </>
+      ),
+      folder: (
+        <path d="M2.5 5.5a1.5 1.5 0 0 1 1.5-1.5h3.6l1.6 1.8H16a1.5 1.5 0 0 1 1.5 1.5v7.7a1.5 1.5 0 0 1-1.5 1.5H4a1.5 1.5 0 0 1-1.5-1.5z" />
+      ),
+      gear: (
+        <>
+          <circle cx="10" cy="10" r="2.6" />
+          <path d="M10 2.8v2M10 15.2v2M2.8 10h2M15.2 10h2M4.9 4.9l1.4 1.4M13.7 13.7l1.4 1.4M4.9 15.1l1.4-1.4M13.7 6.3l1.4-1.4" />
+        </>
+      ),
+      stack: <path d="M3 7l7-3.5L17 7l-7 3.5z M3 10.5l7 3.5 7-3.5 M3 14l7 3.5 7-3.5" />,
+    }
     return (
-      <div className="auth-shell">
-        <section className="auth-panel loading-panel">
-          <p className="eyebrow">Flashcraft</p>
-          <h1>Loading your decks...</h1>
-          <div className="loading-dots" aria-hidden="true">
-            <span />
-            <span />
-            <span />
-          </div>
-        </section>
+      <svg className="icon" viewBox="0 0 20 20" aria-hidden="true">
+        {paths[name]}
+      </svg>
+    )
+  }
+
+  function renderWeek(fillToday: boolean) {
+    return (
+      <div className="week" aria-hidden="true">
+        {streak.week.map((day, index) => (
+          <span
+            key={index}
+            className={[
+              day.done && !(day.isToday && fillToday) ? 'on' : '',
+              day.isToday && !day.done ? 'now' : '',
+              day.isToday && fillToday ? 'fill-now' : '',
+            ]
+              .filter(Boolean)
+              .join(' ')}
+          >
+            <i />
+            {day.label}
+          </span>
+        ))}
       </div>
     )
+  }
+
+  function renderMastery(scopeCards: Card[]) {
+    if (!scopeCards.length) return <div className="mastery-text">No cards</div>
+    const counts = levelCounts(scopeCards)
+    const percent = masteredPercent(scopeCards)
+    return (
+      <div>
+        <div className="mbar" aria-hidden="true">
+          {counts.map((count, level) =>
+            count ? <span key={level} className={`m${level}`} style={{ flexGrow: count }} /> : null,
+          )}
+        </div>
+        <div className="mastery-text">
+          {percent === 100 ? (
+            <span className="mastered">{renderIcon('check')}Mastered</span>
+          ) : counts[0] === scopeCards.length ? (
+            'New'
+          ) : (
+            `${percent}% mastered`
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  function renderBreadcrumbs(folderId: string | null) {
+    const path = folderPath(folders, folderId)
+    // Deep paths show the top folder, "…", and the nearest parent, so the title always fits.
+    const shown: Array<Folder | null> = path.length > 2 ? [path[0], null, path[path.length - 1]] : path
+    return (
+      <nav className="crumbs" aria-label="Folder path" title={path.map((folder) => folder.title).join(' › ')}>
+        {shown.map((folder, index) => (
+          <span key={folder?.id ?? `gap-${index}`} className="crumb">
+            {folder ? (
+              <button type="button" onClick={() => openFolder(folder.id)}>
+                {folder.title}
+              </button>
+            ) : (
+              <span>…</span>
+            )}
+            <span className="crumb-sep" aria-hidden="true">›</span>
+          </span>
+        ))}
+      </nav>
+    )
+  }
+
+  function renderFolderSelect(value: string | null, onChange: (value: string | null) => void, excludeId?: string | null) {
+    const options = folderOptions(folders, excludeId)
+    return (
+      <select value={value ?? ''} onChange={(event) => onChange(event.target.value || null)}>
+        <option value="">None</option>
+        {options.map((option) => (
+          <option key={option.id} value={option.id}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    )
+  }
+
+  // ---------- Sidebar ----------
+
+  function renderFolderTree(parentId: string | null, depth: number): React.ReactNode {
+    const openPath = new Set(
+      folderPath(folders, screen === 'deck' ? activeDeck?.folderId ?? null : activeFolderId).map((folder) => folder.id),
+    )
+    return childFolders(folders, parentId).map((folder) => {
+      const hasChildren = childFolders(folders, folder.id).length > 0
+      const isOpen = hasChildren && (expandedFolders.includes(folder.id) || openPath.has(folder.id))
+      const selected = screen === 'folder' && activeFolderId === folder.id
+      return (
+        <div key={folder.id}>
+          <div className={selected ? 'side-row sel' : 'side-row'} style={{ paddingLeft: 6 + depth * 16 }}>
+            <button
+              className="disclosure"
+              type="button"
+              tabIndex={-1}
+              aria-label={isOpen ? 'Collapse' : 'Expand'}
+              style={{ visibility: hasChildren ? 'visible' : 'hidden' }}
+              onClick={() => toggleFolderOpen(folder.id)}
+            >
+              <span className={isOpen ? 'open' : ''}>▶</span>
+            </button>
+            <button className="side-link" type="button" onClick={() => openFolder(folder.id)}>
+              {renderIcon('folder')}
+              <span className="side-name">{folder.title}</span>
+              <span className="side-count">{folderStats(folder.id).cardCount}</span>
+            </button>
+          </div>
+          {isOpen && renderFolderTree(folder.id, depth + 1)}
+        </div>
+      )
+    })
+  }
+
+  function renderSidebar() {
+    const dueCount = cards.filter((card) => isDue(card)).length
+    return (
+      <aside className="sidebar">
+        <nav className="side-nav">
+          <div className={screen === 'decks' ? 'side-row sel' : 'side-row'}>
+            <button className="side-link" type="button" onClick={goHome}>
+              {renderIcon('stack')}
+              <span className="side-name">All Decks</span>
+              <span className="side-count">{cards.length}</span>
+            </button>
+          </div>
+          <div className={screen === 'due' ? 'side-row sel' : 'side-row'}>
+            <button className="side-link" type="button" onClick={() => goTo('due')}>
+              {renderIcon('clock')}
+              <span className="side-name">Due Today</span>
+              <span className="side-count">{dueCount}</span>
+            </button>
+          </div>
+          {folders.length > 0 && <h6>Folders</h6>}
+          {renderFolderTree(null, 0)}
+        </nav>
+        <div className="streak-box" title={`Your best streak is ${plural(streak.best, 'day')}`}>
+          <div className="streak-top">
+            <b>{streak.current > 0 ? `${streak.current}-day streak` : 'No streak yet'}</b>
+            {streak.best > 0 && <span>Best {streak.best}</span>}
+          </div>
+          {renderWeek(false)}
+        </div>
+        <div className={screen === 'settings' ? 'side-row sel' : 'side-row'}>
+          <button className="side-link muted-link" type="button" onClick={() => goTo('settings')}>
+            {renderIcon('gear')}
+            <span className="side-name">Settings</span>
+          </button>
+        </div>
+      </aside>
+    )
+  }
+
+  // ---------- Toolbar ----------
+
+  function renderToolbar() {
+    let left: React.ReactNode = null
+    let right: React.ReactNode = null
+
+    if (screen === 'decks') {
+      left = <span className="toolbar-title">All Decks</span>
+      right = (
+        <>
+          <button className="btn" type="button" onClick={() => openNewFolderComposer(null)}>
+            New Folder
+          </button>
+          <button className="btn" type="button" onClick={() => openNewDeckComposer(null)}>
+            New Deck
+          </button>
+        </>
+      )
+    } else if (screen === 'folder' && activeFolder) {
+      left = (
+        <>
+          {renderBreadcrumbs(activeFolder.parentId)}
+          <span className="toolbar-title">{activeFolder.title}</span>
+        </>
+      )
+      right = (
+        <>
+          <button className="btn" type="button" onClick={() => openFolderEditor(activeFolder)}>
+            Edit Folder
+          </button>
+          <button className="btn" type="button" onClick={() => openNewFolderComposer(activeFolder.id)}>
+            New Folder
+          </button>
+          <button className="btn" type="button" onClick={() => openNewDeckComposer(activeFolder.id)}>
+            New Deck
+          </button>
+        </>
+      )
+    } else if (screen === 'deck' && activeDeck) {
+      left = (
+        <>
+          {renderBreadcrumbs(activeDeck.folderId)}
+          <span className="toolbar-title">{activeDeck.title}</span>
+        </>
+      )
+      right = (
+        <>
+          <button className="btn" type="button" onClick={() => openDeckEditor(activeDeck)}>
+            Edit Deck
+          </button>
+          <button className="btn" type="button" onClick={openNewCardComposer}>
+            Add Card
+          </button>
+          <button
+            className="btn primary"
+            type="button"
+            disabled={deckCards.length === 0}
+            onClick={() => startStudySession(activeDeck.id)}
+          >
+            Study
+          </button>
+        </>
+      )
+    } else if (screen === 'due') {
+      const dueDeckIds = decks.filter((deck) => cards.some((card) => card.deckId === deck.id && isDue(card))).map((deck) => deck.id)
+      const dueCount = cards.filter((card) => isDue(card)).length
+      left = <span className="toolbar-title">Due Today</span>
+      right =
+        dueCount > 0 ? (
+          <button
+            className="btn primary"
+            type="button"
+            onClick={() => startMixSession('Due today', dueDeckIds, 'due', { id: null, screen: 'due' })}
+          >
+            Study {plural(dueCount, 'Card')}
+          </button>
+        ) : null
+    } else if (screen === 'settings') {
+      left = <span className="toolbar-title">Settings</span>
+    }
+
+    return (
+      <header className="toolbar">
+        <div className="toolbar-left">{left}</div>
+        <div className="toolbar-right">{right}</div>
+      </header>
+    )
+  }
+
+  // ---------- Lists ----------
+
+  function renderToday(scopeDeckIds: string[], title: string, returnTo: StudyContext['returnTo']) {
+    const ticks = 20
+    const filled = Math.round(Math.min(1, todayCount / dailyGoal) * ticks)
+    const goalMet = todayCount >= dailyGoal
+    const dueHere = cardsInDecks(scopeDeckIds).filter((card) => isDue(card)).length
+    const left = dailyGoal - todayCount
+    return (
+      <section className="today">
+        <div className="today-text">
+          <b>{goalMet ? `Today: ${plural(todayCount, 'card')}, goal done` : `Today: ${todayCount} of ${dailyGoal} cards`}</b>
+          <div>
+            {goalMet
+              ? 'Nice work. Anything more is extra practice.'
+              : `${left} more to hit your goal, about ${plural(Math.max(1, Math.round(left / 2)), 'minute')}`}
+          </div>
+        </div>
+        <div className="ticks" aria-hidden="true">
+          {Array.from({ length: ticks }, (_, index) => (
+            <i key={index} className={index < filled ? 'on' : ''} style={{ animationDelay: `${index * 25}ms` }} />
+          ))}
+        </div>
+        <span className="grow" />
+        {dueHere > 0 ? (
+          <button
+            className="btn primary"
+            type="button"
+            onClick={() => startMixSession(title, scopeDeckIds, 'due', returnTo)}
+          >
+            Study {dueHere} Due {dueHere === 1 ? 'Card' : 'Cards'}
+          </button>
+        ) : (
+          <span className="today-quiet">Nothing due here right now</span>
+        )}
+      </section>
+    )
+  }
+
+  function selectionDeckIds(keys: string[]) {
+    const ids = new Set<string>()
+    for (const key of keys) {
+      const [kind, id] = [key.slice(0, 1), key.slice(2)]
+      if (kind === 'd') ids.add(id)
+      else subtreeDecks(decks, folders, id).forEach((deck) => ids.add(deck.id))
+    }
+    return [...ids]
+  }
+
+  function toggleSelected(key: string) {
+    setSelection((current) => (current.includes(key) ? current.filter((entry) => entry !== key) : [...current, key]))
+  }
+
+  function renderList(listFolders: Folder[], listDecks: Deck[]) {
+    if (!listFolders.length && !listDecks.length) return null
+    return (
+      <section className="list" role="table">
+        <div className="list-head" role="row">
+          <span />
+          <span>Name</span>
+          <span>Mastery</span>
+          <span className="num">Due</span>
+          <span>Last studied</span>
+          <span />
+        </div>
+        {listFolders.map((folder) => {
+          const scopeCards = cardsInDecks(subtreeDecks(decks, folders, folder.id).map((deck) => deck.id))
+          const stats = folderStats(folder.id)
+          const key = `f:${folder.id}`
+          return (
+            <div key={key} className="list-row" role="row" onClick={() => openFolder(folder.id)}>
+              <span onClick={(event) => event.stopPropagation()}>
+                <input
+                  type="checkbox"
+                  aria-label={`Select ${folder.title}`}
+                  checked={selection.includes(key)}
+                  onChange={() => toggleSelected(key)}
+                />
+              </span>
+              <span className="name-cell">
+                {renderIcon('folder')}
+                <span>
+                  <span className="row-title">{folder.title}</span>
+                  <span className="row-sub">
+                    Folder · {plural(stats.deckCount, 'deck')}
+                    {stats.subfolderCount > 0 ? ` · ${plural(stats.subfolderCount, 'folder')}` : ''}
+                  </span>
+                </span>
+              </span>
+              {renderMastery(scopeCards)}
+              <span className={stats.dueCount ? 'num due' : 'num zero'}>{stats.dueCount}</span>
+              <span className="row-sub">{timeAgo(lastStudied(scopeCards))}</span>
+              <span className="row-action">
+                {stats.cardCount > 0 && (
+                  <button
+                    className="btn"
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      startMixSession(
+                        folder.title,
+                        subtreeDecks(decks, folders, folder.id).map((deck) => deck.id),
+                        'all',
+                        { id: folder.id, screen: 'folder' },
+                      )
+                    }}
+                  >
+                    Study
+                  </button>
+                )}
+              </span>
+            </div>
+          )
+        })}
+        {listDecks.map((deck) => {
+          const scopeCards = cards.filter((card) => card.deckId === deck.id)
+          const dueCount = scopeCards.filter((card) => isDue(card)).length
+          const key = `d:${deck.id}`
+          return (
+            <div key={key} className="list-row" role="row" onClick={() => openDeck(deck.id)}>
+              <span onClick={(event) => event.stopPropagation()}>
+                <input
+                  type="checkbox"
+                  aria-label={`Select ${deck.title}`}
+                  checked={selection.includes(key)}
+                  onChange={() => toggleSelected(key)}
+                />
+              </span>
+              <span className="name-cell">
+                {renderIcon('deck')}
+                <span>
+                  <span className="row-title">{deck.title}</span>
+                  <span className="row-sub">{deck.description || plural(scopeCards.length, 'card')}</span>
+                </span>
+              </span>
+              {renderMastery(scopeCards)}
+              <span className={dueCount ? 'num due' : 'num zero'}>{dueCount}</span>
+              <span className="row-sub">{timeAgo(lastStudied(scopeCards))}</span>
+              <span className="row-action">
+                {scopeCards.length > 0 && (
+                  <button
+                    className="btn"
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      startStudySession(deck.id)
+                    }}
+                  >
+                    Study
+                  </button>
+                )}
+              </span>
+            </div>
+          )
+        })}
+      </section>
+    )
+  }
+
+  function renderSelectionBar(scopeTitle: string, returnTo: StudyContext['returnTo']) {
+    if (!selection.length) return null
+    const deckIds = selectionDeckIds(selection)
+    const scopeCards = cardsInDecks(deckIds).filter((card) => mixMode === 'all' || isDue(card))
+    return (
+      <div className="selection-bar" role="region" aria-label="Revision mix">
+        <span>
+          <b>{plural(deckIds.length, 'deck')} selected</b> · {plural(scopeCards.length, 'card')}, shuffled together
+        </span>
+        <span className="seg" role="group" aria-label="Which cards">
+          <button type="button" className={mixMode === 'all' ? 'on' : ''} onClick={() => setMixMode('all')}>
+            All Cards
+          </button>
+          <button type="button" className={mixMode === 'due' ? 'on' : ''} onClick={() => setMixMode('due')}>
+            Due Only
+          </button>
+        </span>
+        <span className="grow" />
+        <button className="btn ghost" type="button" onClick={() => setSelection([])}>
+          Clear
+        </button>
+        <button
+          className="btn primary"
+          type="button"
+          disabled={scopeCards.length === 0}
+          onClick={() => startMixSession(`${scopeTitle} · Revision mix`, deckIds, mixMode, returnTo)}
+        >
+          Study Selected
+        </button>
+      </div>
+    )
+  }
+
+  // ---------- Sheets ----------
+
+  function closeCardSheet() {
+    resetCardComposer()
+    setCardComposerOpen(false)
+  }
+
+  function renderDeckSheet() {
+    const editing = Boolean(deckEditorId)
+    const close = () => {
+      setDeckComposerOpen(false)
+      resetDeckComposer()
+    }
+    const parentFolder = deckDraft.folderId ? folders.find((folder) => folder.id === deckDraft.folderId) : null
+    return (
+      <Sheet onClose={close}>
+      <form onSubmit={handleSaveDeck}>
+        <h2>{editing ? 'Edit Deck' : parentFolder ? `New Deck in ${parentFolder.title}` : 'New Deck'}</h2>
+        <label className="field">
+          <span>Name</span>
+          <input
+            type="text"
+            value={deckDraft.title}
+            autoFocus
+            onChange={(event) => setDeckDraft((current) => ({ ...current, title: event.target.value }))}
+            placeholder="Presentation 1"
+          />
+        </label>
+        <label className="field">
+          <span>Description</span>
+          <input
+            type="text"
+            value={deckDraft.description}
+            onChange={(event) => setDeckDraft((current) => ({ ...current, description: event.target.value }))}
+            placeholder="Optional"
+          />
+        </label>
+        {folders.length > 0 && (
+          <label className="field">
+            <span>Folder</span>
+            {renderFolderSelect(deckDraft.folderId, (folderId) => setDeckDraft((current) => ({ ...current, folderId })))}
+          </label>
+        )}
+        <div className="sheet-actions">
+          {editing && deckEditorId && (
+            <button className="btn danger" type="button" onClick={() => handleDeleteDeck(deckEditorId)}>
+              Delete Deck
+            </button>
+          )}
+          <span className="grow" />
+          <button className="btn" type="button" onClick={close}>
+            Cancel
+          </button>
+          <button className="btn primary" type="submit" disabled={!deckDraft.title.trim()}>
+            {editing ? 'Save' : 'Create Deck'}
+          </button>
+        </div>
+      </form>
+      </Sheet>
+    )
+  }
+
+  function renderFolderSheet() {
+    const editing = Boolean(folderEditorId)
+    const close = () => {
+      setFolderComposerOpen(false)
+      setFolderEditorId(null)
+    }
+    const parentFolder = folderDraft.parentId ? folders.find((folder) => folder.id === folderDraft.parentId) : null
+    return (
+      <Sheet onClose={close}>
+      <form onSubmit={handleSaveFolder}>
+        <h2>{editing ? 'Edit Folder' : parentFolder ? `New Folder in ${parentFolder.title}` : 'New Folder'}</h2>
+        <label className="field">
+          <span>Name</span>
+          <input
+            type="text"
+            value={folderDraft.title}
+            autoFocus
+            onChange={(event) => setFolderDraft((current) => ({ ...current, title: event.target.value }))}
+            placeholder="Microbio"
+          />
+        </label>
+        <label className="field">
+          <span>Description</span>
+          <input
+            type="text"
+            value={folderDraft.description}
+            onChange={(event) => setFolderDraft((current) => ({ ...current, description: event.target.value }))}
+            placeholder="Optional, e.g. a course code"
+          />
+        </label>
+        {folders.length > (editing ? 1 : 0) && (
+          <label className="field">
+            <span>Inside</span>
+            {renderFolderSelect(
+              folderDraft.parentId,
+              (parentId) => setFolderDraft((current) => ({ ...current, parentId })),
+              folderEditorId,
+            )}
+          </label>
+        )}
+        <div className="sheet-actions">
+          {editing && folderEditorId && (
+            <button className="btn danger" type="button" onClick={() => handleDeleteFolder(folderEditorId)}>
+              Delete Folder
+            </button>
+          )}
+          <span className="grow" />
+          <button className="btn" type="button" onClick={close}>
+            Cancel
+          </button>
+          <button className="btn primary" type="submit" disabled={!folderDraft.title.trim()}>
+            {editing ? 'Save' : 'Create Folder'}
+          </button>
+        </div>
+      </form>
+      </Sheet>
+    )
+  }
+
+  function renderCardSheet() {
+    if (!activeDeck) return null
+    const editing = Boolean(cardEditorId)
+    return (
+      <Sheet onClose={closeCardSheet} wide>
+      <form onSubmit={handleSaveCard}>
+        <h2>{editing ? 'Edit Card' : `New Card in ${activeDeck.title}`}</h2>
+        <label className="field">
+          <span>Question</span>
+          <textarea
+            className="card-text"
+            rows={3}
+            autoFocus
+            value={cardDraft.front}
+            onChange={(event) => setCardDraft((current) => ({ ...current, front: event.target.value }))}
+            placeholder="What do you want to remember?"
+          />
+        </label>
+        <label className="field">
+          <span>Answer</span>
+          <textarea
+            className="card-text"
+            rows={3}
+            value={cardDraft.back}
+            onChange={(event) => setCardDraft((current) => ({ ...current, back: event.target.value }))}
+            placeholder="Write the answer"
+          />
+        </label>
+        <input
+          ref={cardImageRef}
+          className="hidden-input"
+          type="file"
+          accept="image/*"
+          multiple
+          onChange={handleCardImageChange}
+        />
+        {cardDraft.imageUrls.length > 0 && (
+          <div className="image-grid">
+            {cardDraft.imageUrls.map((imageUrl, index) => (
+              <div key={`${imageUrl}-${index}`} className="image-preview">
+                <img src={imageUrl} alt={`Picture ${index + 1}`} />
+                <button type="button" aria-label="Remove picture" onClick={() => removeCardImage(index)}>
+                  ×
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="sheet-actions">
+          <button className="btn" type="button" disabled={cardImagesBusy} onClick={() => cardImageRef.current?.click()}>
+            {cardImagesBusy ? 'Adding…' : 'Add Picture…'}
+          </button>
+          <span className="grow" />
+          <button className="btn" type="button" onClick={closeCardSheet}>
+            Cancel
+          </button>
+          <button
+            className="btn primary"
+            type="submit"
+            disabled={cardImagesBusy || !cardDraft.front.trim() || !cardDraft.back.trim()}
+          >
+            {editing ? 'Save' : 'Add Card'}
+          </button>
+        </div>
+      </form>
+      </Sheet>
+    )
+  }
+
+  // ---------- Card faces (study and preview) ----------
+
+  function cardTextClass(text: string) {
+    if (text.length > 260) return 'q small'
+    if (text.length > 110) return 'q medium'
+    return 'q'
+  }
+
+  function renderFaces(card: Card, label: string, frontHint: string, backHint: string) {
+    const level = masteryLevel(card)
+    const head = (
+      <div className="face-head">
+        <span>{label}</span>
+        <span className="lvl" title={LEVEL_NAMES[level]}>
+          {[1, 2, 3, 4].map((index) => (
+            <i key={index} className={index <= level ? 'on' : ''} />
+          ))}
+        </span>
+      </div>
+    )
+    const image = card.imageUrls[0] ? <img className="face-image" src={card.imageUrls[0]} alt="" /> : null
+    return (
+      <>
+        <div className="face front">
+          {head}
+          <div className="face-body">
+            {image}
+            <div className={cardTextClass(card.front)}>{card.front}</div>
+          </div>
+          <div className="face-hint">{frontHint}</div>
+        </div>
+        <div className="face back">
+          {head}
+          <div className="face-body">
+            {image}
+            <div className={cardTextClass(card.back)}>{card.back}</div>
+          </div>
+          <div className="face-hint">{backHint}</div>
+        </div>
+      </>
+    )
+  }
+
+  // ---------- Screens ----------
+
+  if (!loaded) {
+    return <div className="boot paper" />
   }
 
   if (!sessionUser) {
     return (
-      <div className="auth-shell auth-shell-stacked">
-        <section className="auth-aside">
-          <p className="eyebrow">Flashcraft</p>
-          <h1>Simple flashcards, saved to your device.</h1>
-          <p className="muted">Create decks, add cards, and study one deck at a time.</p>
-        </section>
-        <section className="auth-panel">
-          <div className="section-heading">
-            <h2>{authMode === 'register' ? 'Create account' : 'Sign in'}</h2>
-            <span>Progress saves automatically</span>
-          </div>
-          <form className="stack-form" onSubmit={handleAuthSubmit}>
-            {authMode === 'register' && (
-              <label>
-                <span>Name</span>
-                <input
-                  type="text"
-                  value={authDraft.name}
-                  onChange={(event) => setAuthDraft((current) => ({ ...current, name: event.target.value }))}
-                  placeholder="Hayat"
-                />
-              </label>
-            )}
-            <label>
-              <span>Email</span>
-              <input
-                type="email"
-                value={authDraft.email}
-                onChange={(event) => setAuthDraft((current) => ({ ...current, email: event.target.value }))}
-                placeholder="you@example.com"
-              />
-            </label>
-            <label>
-              <span>Password</span>
-              <input
-                type="password"
-                value={authDraft.password}
-                onChange={(event) => setAuthDraft((current) => ({ ...current, password: event.target.value }))}
-                placeholder="At least 8 characters"
-              />
-            </label>
-            {authError && <p className="form-error">{authError}</p>}
-            <div className="button-row">
-              <button className="primary-button" type="submit" disabled={authBusy}>
-                {authBusy ? 'Working...' : authMode === 'register' ? 'Create account' : 'Sign in'}
+      <div className="boot paper">
+        <div className="boot-message">
+          <h1>Flashcraft could not open</h1>
+          <p>{loadError || 'Quit the app and open it again.'}</p>
+        </div>
+      </div>
+    )
+  }
+
+  const rootFolders = childFolders(folders, null)
+  const rootDecks = childDecks(decks, null)
+  const hasAnything = decks.length > 0 || folders.length > 0
+  const ratingsShown = revealed || answerCheck !== null
+
+  function renderDecksScreen() {
+    if (!hasAnything) {
+      return (
+        <div className="content paper">
+          <div className="empty">
+            <div className="empty-cards" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </div>
+            <h2>No decks yet</h2>
+            <p>Make a deck for each topic, then add cards to it. Folders keep a whole course together.</p>
+            <div className="empty-actions">
+              <button className="btn" type="button" onClick={() => openNewFolderComposer(null)}>
+                New Folder
               </button>
-              <button
-                className="secondary-button"
-                type="button"
-                onClick={() => {
-                  setAuthMode((current) => (current === 'register' ? 'login' : 'register'))
-                  setAuthError('')
-                }}
-              >
-                {authMode === 'register' ? 'I already have an account' : 'Create a new account'}
+              <button className="btn primary" type="button" onClick={() => openNewDeckComposer(null)}>
+                New Deck
               </button>
             </div>
-          </form>
+          </div>
+        </div>
+      )
+    }
+    return (
+      <div className="content paper">
+        <h1>All Decks</h1>
+        <p className="meta">
+          {plural(decks.length, 'deck')} · {plural(cards.length, 'card')}
+        </p>
+        {renderToday(
+          decks.map((deck) => deck.id),
+          'Due today',
+          { id: null, screen: 'decks' },
+        )}
+        {renderList(rootFolders, rootDecks)}
+        {renderSelectionBar('All Decks', { id: null, screen: 'decks' })}
+      </div>
+    )
+  }
+
+  function renderFolderScreen(folder: Folder) {
+    const stats = folderStats(folder.id)
+    const subfolders = childFolders(folders, folder.id)
+    const folderDecks = childDecks(decks, folder.id)
+    const scopeDeckIds = subtreeDecks(decks, folders, folder.id).map((deck) => deck.id)
+    return (
+      <div className="content paper">
+        <h1>{folder.title}</h1>
+        <p className="meta">
+          {[folder.description, plural(stats.deckCount, 'deck'), plural(stats.cardCount, 'card')].filter(Boolean).join(' · ')}
+        </p>
+        {stats.cardCount > 0 && renderToday(scopeDeckIds, folder.title, { id: folder.id, screen: 'folder' })}
+        {renderList(subfolders, folderDecks)}
+        {!subfolders.length && !folderDecks.length && (
+          <div className="empty">
+            <h2>This folder is empty</h2>
+            <p>Add a deck for each section of the course. Existing decks can be moved here with Edit Deck.</p>
+            <div className="empty-actions">
+              <button className="btn primary" type="button" onClick={() => openNewDeckComposer(folder.id)}>
+                New Deck
+              </button>
+            </div>
+          </div>
+        )}
+        {renderSelectionBar(folder.title, { id: folder.id, screen: 'folder' })}
+      </div>
+    )
+  }
+
+  function renderDueScreen() {
+    const dueDecks = decks
+      .map((deck) => ({ deck, due: cards.filter((card) => card.deckId === deck.id && isDue(card)).length }))
+      .filter((entry) => entry.due > 0)
+      .sort((left, right) => right.due - left.due)
+    const total = dueDecks.reduce((sum, entry) => sum + entry.due, 0)
+    return (
+      <div className="content paper">
+        <h1>Due Today</h1>
+        <p className="meta">
+          {total
+            ? `${plural(total, 'card')} across ${plural(dueDecks.length, 'deck')}. About ${plural(Math.max(1, Math.round(total / 2)), 'minute')}.`
+            : 'Nothing is due.'}
+        </p>
+        {total === 0 ? (
+          <div className="empty">
+            <h2>You're all caught up</h2>
+            <p>Cards come back here on the day they're ready for another look.</p>
+          </div>
+        ) : (
+          <section className="list due-list" role="table">
+            <div className="list-head" role="row">
+              <span>Deck</span>
+              <span>Folder</span>
+              <span className="num">Due</span>
+              <span />
+            </div>
+            {dueDecks.map(({ deck, due }) => (
+              <div key={deck.id} className="list-row" role="row" onClick={() => openDeck(deck.id)}>
+                <span className="name-cell">
+                  {renderIcon('deck')}
+                  <span className="row-title">{deck.title}</span>
+                </span>
+                <span className="row-sub">
+                  {folderPath(folders, deck.folderId)
+                    .map((folder) => folder.title)
+                    .join(' › ') || 'No folder'}
+                </span>
+                <span className="num due">{due}</span>
+                <span className="row-action">
+                  <button
+                    className="btn"
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      startMixSession(deck.title, [deck.id], 'due', { id: null, screen: 'due' })
+                    }}
+                  >
+                    Study
+                  </button>
+                </span>
+              </div>
+            ))}
+          </section>
+        )}
+      </div>
+    )
+  }
+
+  function renderDeckScreen(deck: Deck) {
+    const counts = levelCounts(deckCards)
+    const dueCount = deckCards.filter((card) => isDue(card)).length
+    return (
+      <div className="content paper">
+        <h1>{deck.title}</h1>
+        <p className="meta">
+          {[deck.description, plural(deckCards.length, 'card'), `${dueCount} due`].filter(Boolean).join(' · ')}
+        </p>
+        {deckCards.length === 0 ? (
+          <div className="empty">
+            <h2>No cards yet</h2>
+            <p>Write a question on the front and the answer on the back. You can add pictures too.</p>
+            <div className="empty-actions">
+              <button className="btn primary" type="button" onClick={openNewCardComposer}>
+                Add Card
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <section className="today levels">
+              {LEVEL_NAMES.map((name, level) => (
+                <div key={name} className="level-stat">
+                  <span className={`level-dot m${level}`} />
+                  <b>{counts[level]}</b>
+                  <span>{name}</span>
+                </div>
+              ))}
+              <span className="grow" />
+              <input
+                className="search"
+                type="search"
+                value={cardSearch}
+                onChange={(event) => setCardSearch(event.target.value)}
+                placeholder="Search cards"
+                aria-label="Search cards"
+              />
+            </section>
+            {!filteredDeckCards.length ? (
+              <div className="empty">
+                <p>No cards match "{cardSearch.trim()}".</p>
+              </div>
+            ) : (
+              <section className="list card-list" role="table">
+                <div className="list-head" role="row">
+                  <span>Question</span>
+                  <span>Answer</span>
+                  <span>Level</span>
+                  <span>Next review</span>
+                  <span />
+                </div>
+                {filteredDeckCards.map((card) => (
+                  <div key={card.id} className="list-row" role="row" onClick={() => openCardPreview(card)}>
+                    <span className="row-title clamp">
+                      {card.front}
+                      {card.imageUrls.length > 0 && <span className="pic-tag">Picture</span>}
+                    </span>
+                    <span className="row-sub clamp">{card.back}</span>
+                    <span className="row-sub">{LEVEL_NAMES[masteryLevel(card)]}</span>
+                    <span className={isDue(card) ? 'row-sub due' : 'row-sub'}>{nextReviewText(card.nextReviewAt)}</span>
+                    <span className="row-action" onClick={(event) => event.stopPropagation()}>
+                      <button className="btn ghost" type="button" onClick={() => openCardEditor(card)}>
+                        Edit
+                      </button>
+                      <button className="btn ghost danger-text" type="button" onClick={() => handleDeleteCard(card.id)}>
+                        Delete
+                      </button>
+                    </span>
+                  </div>
+                ))}
+              </section>
+            )}
+          </>
+        )}
+      </div>
+    )
+  }
+
+  function renderSettingsScreen() {
+    return (
+      <div className="content paper">
+        <h1>Settings</h1>
+        <section className="settings">
+          <div className="setting">
+            <div>
+              <b>Daily goal</b>
+              <p>How many cards a day you're aiming for. It fills the bar on the home screen.</p>
+            </div>
+            <span className="seg" role="group" aria-label="Daily goal">
+              {GOAL_OPTIONS.map((goal) => (
+                <button key={goal} type="button" className={dailyGoal === goal ? 'on' : ''} onClick={() => setDailyGoal(goal)}>
+                  {goal} cards
+                </button>
+              ))}
+            </span>
+          </div>
+          <div className="setting">
+            <div>
+              <b>Accent colour</b>
+              <p>Used for buttons, progress and mastery.</p>
+            </div>
+            <div className="swatches" role="radiogroup" aria-label="Accent colour">
+              {THEMES.map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={theme === option.id}
+                  className={theme === option.id ? 'swatch on' : 'swatch'}
+                  onClick={() => setTheme(option.id)}
+                >
+                  <i style={{ background: option.accent }} />
+                  {option.name}
+                </button>
+              ))}
+            </div>
+          </div>
         </section>
       </div>
     )
   }
 
-  return (
-    <div className="app-shell">
-      <div className="window-drag-bar" aria-hidden="true" />
-      <header className="app-header">
-        <div className="header-side header-side-left">
-          <span className={`save-pill ${syncStatus}`}>{syncStatus === 'saved' ? 'Saved' : syncStatus}</span>
-        </div>
-        <button className="brand-button" type="button" onClick={() => setScreen('decks')} aria-label="Flashcraft home">
-          <span className="brand-mark">F</span>
-          <span className="brand-word">lashcraft</span>
-        </button>
-        <div className="header-side header-side-right">
-          <button
-            className="secondary-button"
-            type="button"
-            onClick={() => setScreen(screen === 'settings' ? 'decks' : 'settings')}
-          >
-            {screen === 'settings' ? 'Done' : 'Settings'}
-          </button>
-          <span className="account-chip">{sessionUser.name}</span>
-        </div>
-      </header>
+  function renderSummary() {
+    if (!studyContext) return null
+    const sessionIds = Object.keys(sessionInfo.startLevels)
+    const sessionCards = cards.filter((card) => sessionIds.includes(card.id))
+    const before = [0, 0, 0, 0, 0]
+    sessionIds.forEach((id) => (before[sessionInfo.startLevels[id]] += 1))
+    const after = levelCounts(sessionCards)
+    const movedUp = sessionCards.filter((card) => masteryLevel(card) > (sessionInfo.startLevels[card.id] ?? 0))
+    const movedUpIds = new Set(movedUp.map((card) => card.id))
+    const tries = Object.values(sessionInfo.firstTry)
+    const firstTimeRight = tries.length ? Math.round((tries.filter((rating) => rating !== 'again').length / tries.length) * 100) : 0
+    const minutes = Math.max(1, Math.round((sessionInfo.lastReviewAt - sessionInfo.startedAt) / 60000))
+    const goalLine =
+      todayCount >= dailyGoal
+        ? sessionInfo.goalMetBefore
+          ? 'Today’s goal was already done.'
+          : 'You hit today’s goal.'
+        : `${dailyGoal - todayCount} more for today’s goal.`
 
-      {syncStatus === 'error' && (
-        <section className="status-banner">
-          <p>We could not save your latest changes to the account server. Your browser copy is still intact.</p>
-        </section>
-      )}
-
-      <main className={screen === 'study' ? 'app-main app-main-study' : 'app-main'}>
-        {screen === 'decks' && (
-          <section className="screen-stack">
-            <section className="hero-card">
-              <div>
-                <p className="eyebrow">My Decks</p>
-                <h1>Build a deck, add cards, then study.</h1>
-                <p className="muted">Decks, cards, study sessions. Nothing else in the way.</p>
-              </div>
-              {decks.length > 0 && !deckComposerOpen && (
-                <button className="primary-button" type="button" onClick={openNewDeckComposer}>
-                  New deck
-                </button>
-              )}
-            </section>
-
-            {deckComposerOpen && (
-              <section className="panel">
-                <div className="section-heading">
-                  <h2>{deckEditorId ? 'Edit deck' : 'Create a deck'}</h2>
-                  <span>Keep it simple</span>
-                </div>
-                <form className="stack-form" onSubmit={handleSaveDeck}>
-                  <label>
-                    <span>Deck name</span>
-                    <input
-                      type="text"
-                      value={deckDraft.title}
-                      onChange={(event) => setDeckDraft((current) => ({ ...current, title: event.target.value }))}
-                      placeholder="Biology revision"
+    return (
+      <div className="summary">
+        <h2>
+          Done: {plural(sessionCards.length, 'card')} in {plural(minutes, 'minute')}
+        </h2>
+        <p className="lede">
+          {movedUp.length ? `${plural(movedUp.length, 'card')} moved up a level. ` : ''}
+          {goalLine}
+        </p>
+        <div className="ladder">
+          {LEVEL_NAMES.map((name, level) => {
+            const levelCards = sessionCards.filter((card) => masteryLevel(card) === level).slice(0, 6)
+            const delta = after[level] - before[level]
+            return (
+              <div key={name} className="rung">
+                <div className="rung-col">
+                  {levelCards.map((card, index) => (
+                    <i
+                      key={card.id}
+                      className={`m${level}${movedUpIds.has(card.id) ? ' up' : ''}`}
+                      style={{ animationDelay: `${level * 80 + index * 40}ms` }}
                     />
-                  </label>
-                  <label>
-                    <span>Description</span>
-                    <textarea
-                      rows={3}
-                      value={deckDraft.description}
-                      onChange={(event) => setDeckDraft((current) => ({ ...current, description: event.target.value }))}
-                      placeholder="Optional note about what this deck is for."
-                    />
-                  </label>
-                  <div className="button-row">
-                    <button className="primary-button" type="submit">
-                      {deckEditorId ? 'Save deck' : 'Create deck'}
-                    </button>
-                    <button
-                      className="secondary-button"
-                      type="button"
-                      onClick={() => {
-                        setDeckComposerOpen(false)
-                        resetDeckComposer()
-                      }}
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                </form>
-              </section>
-            )}
-
-            {!decks.length && !deckComposerOpen ? (
-              <section className="empty-card">
-                <div className="empty-illustration" aria-hidden="true">
-                  <span />
-                  <span />
-                  <span />
-                </div>
-                <h2>No decks yet.</h2>
-                <p>Create your first deck to start adding flashcards.</p>
-                <button className="primary-button" type="button" onClick={openNewDeckComposer}>
-                  Create first deck
-                </button>
-              </section>
-            ) : !decks.length ? null : (
-              <section className="deck-grid">
-                {decks.map((deck) => {
-                  const deckCardCount = cards.filter((card) => card.deckId === deck.id).length
-                  const dueCount = cards.filter((card) => card.deckId === deck.id && isDue(card)).length
-
-                  return (
-                    <article key={deck.id} className="deck-card">
-                      <div className="deck-card-copy">
-                        <p className="eyebrow">Deck</p>
-                        <h2>{deck.title}</h2>
-                        <p className="muted">{deck.description || 'No description yet.'}</p>
-                      </div>
-                      <div className="deck-stats">
-                        <span>{deckCardCount} cards</span>
-                        <span>{dueCount} due</span>
-                      </div>
-                      <div className="button-row">
-                        <button className="primary-button" type="button" onClick={() => openDeck(deck.id)}>
-                          Open
-                        </button>
-                        <button className="secondary-button" type="button" onClick={() => startStudySession(deck.id)}>
-                          Study
-                        </button>
-                      </div>
-                    </article>
-                  )
-                })}
-              </section>
-            )}
-          </section>
-        )}
-
-        {screen === 'deck' && activeDeck && (
-          <section className="screen-stack">
-            <section className="deck-page-header">
-              <div>
-                <button className="text-link" type="button" onClick={() => setScreen('decks')}>
-                  Back to decks
-                </button>
-                <h1>{activeDeck.title}</h1>
-                <p className="muted">{activeDeck.description || 'Add cards and study this deck when you are ready.'}</p>
-              </div>
-              <div className="button-row">
-                <button className="primary-button" type="button" onClick={() => startStudySession(activeDeck.id)}>
-                  Study this deck
-                </button>
-                <button className="secondary-button" type="button" onClick={() => openDeckEditor(activeDeck)}>
-                  Edit deck
-                </button>
-              </div>
-            </section>
-
-            {deckComposerOpen && deckEditorId === activeDeck.id && (
-              <section className="panel">
-                <div className="section-heading">
-                  <h2>Edit deck</h2>
-                  <span>Deck details</span>
-                </div>
-                <form className="stack-form" onSubmit={handleSaveDeck}>
-                  <label>
-                    <span>Deck name</span>
-                    <input
-                      type="text"
-                      value={deckDraft.title}
-                      onChange={(event) => setDeckDraft((current) => ({ ...current, title: event.target.value }))}
-                    />
-                  </label>
-                  <label>
-                    <span>Description</span>
-                    <textarea
-                      rows={3}
-                      value={deckDraft.description}
-                      onChange={(event) => setDeckDraft((current) => ({ ...current, description: event.target.value }))}
-                    />
-                  </label>
-                  <div className="button-row">
-                    <button className="primary-button" type="submit">
-                      Save deck
-                    </button>
-                    <button
-                      className="secondary-button"
-                      type="button"
-                      onClick={() => {
-                        setDeckComposerOpen(false)
-                        resetDeckComposer()
-                      }}
-                    >
-                      Close
-                    </button>
-                    <button className="danger-button" type="button" onClick={() => handleDeleteDeck(activeDeck.id)}>
-                      Delete deck
-                    </button>
-                  </div>
-                </form>
-              </section>
-            )}
-
-            <section className="deck-summary">
-              <article className="summary-card">
-                <strong>{deckCards.length}</strong>
-                <span>Cards</span>
-              </article>
-              <article className="summary-card">
-                <strong>{deckCards.filter((card) => isDue(card)).length}</strong>
-                <span>Due</span>
-              </article>
-            </section>
-
-            <section className="deck-tools">
-              <article className="panel">
-                <div className="section-heading">
-                  <h2>{cardEditorId ? 'Edit card' : 'Add a card'}</h2>
-                  <span>Create or update a flashcard</span>
-                </div>
-                {!cardComposerOpen ? (
-                  <button className="primary-button" type="button" onClick={openNewCardComposer}>
-                    Add card
-                  </button>
-                ) : (
-                  <form className="stack-form" onSubmit={handleSaveCard}>
-                    <label>
-                      <span>Question</span>
-                      <textarea
-                        rows={3}
-                        value={cardDraft.front}
-                        onChange={(event) => setCardDraft((current) => ({ ...current, front: event.target.value }))}
-                        placeholder="What do you want to remember?"
-                      />
-                    </label>
-                    <label>
-                      <span>Answer</span>
-                      <textarea
-                        rows={5}
-                        value={cardDraft.back}
-                        onChange={(event) => setCardDraft((current) => ({ ...current, back: event.target.value }))}
-                        placeholder="Write the answer here."
-                      />
-                    </label>
-                    <input
-                      ref={cardImageRef}
-                      className="hidden-input"
-                      type="file"
-                      accept="image/*"
-                      multiple
-                      onChange={handleCardImageChange}
-                    />
-                    <button className="secondary-button" type="button" onClick={() => cardImageRef.current?.click()}>
-                      {cardDraft.imageUrls.length ? 'Add more images' : 'Add images'}
-                    </button>
-                    {cardDraft.imageUrls.length > 0 && (
-                      <div className="image-grid">
-                        {cardDraft.imageUrls.map((imageUrl, index) => (
-                          <div key={`${imageUrl}-${index}`} className="image-preview">
-                            <img src={imageUrl} alt={`Card image ${index + 1}`} />
-                            <button
-                              className="image-remove-button"
-                              type="button"
-                              aria-label="Remove image"
-                              onClick={() => removeCardImage(index)}
-                            >
-                              ×
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                    <div className="button-row">
-                      <button className="primary-button" type="submit">
-                        {cardEditorId ? 'Save card' : 'Add card'}
-                      </button>
-                      <button
-                        className="secondary-button"
-                        type="button"
-                        onClick={() => {
-                          resetCardComposer()
-                          setCardComposerOpen(false)
-                        }}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </form>
-                )}
-              </article>
-
-            </section>
-
-            <section className="panel">
-              <div className="section-heading">
-                <h2>Cards</h2>
-                <span>{filteredDeckCards.length} shown</span>
-              </div>
-              <label className="search-field">
-                <span>Search</span>
-                <input
-                  type="search"
-                  value={cardSearch}
-                  onChange={(event) => setCardSearch(event.target.value)}
-                  placeholder="Search question or answer"
-                />
-              </label>
-              {!filteredDeckCards.length ? (
-                <div className="empty-card small">
-                  <p>No cards yet in this deck.</p>
-                </div>
-              ) : (
-                <div className="card-list">
-                  {filteredDeckCards.map((card) => (
-                    <article key={card.id} className="card-row">
-                      <div className="card-row-copy">
-                        <strong>{card.front}</strong>
-                        <p>{card.back}</p>
-                        {card.imageUrls.length > 0 && (
-                          <div className="image-strip">
-                            {card.imageUrls.slice(0, 3).map((imageUrl, index) => (
-                              <div key={`${card.id}-${index}`} className="image-thumb">
-                                <img src={imageUrl} alt="" />
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                        <span className="muted">{formatRelativeReview(card.nextReviewAt)}</span>
-                      </div>
-                      <div className="button-column">
-                        <button className="secondary-button" type="button" onClick={() => openCardPreview(card)}>
-                          Preview
-                        </button>
-                        <button className="secondary-button" type="button" onClick={() => openCardEditor(card)}>
-                          Edit
-                        </button>
-                        <button className="danger-button subtle" type="button" onClick={() => handleDeleteCard(card.id)}>
-                          Delete
-                        </button>
-                      </div>
-                    </article>
                   ))}
                 </div>
-              )}
-            </section>
-          </section>
-        )}
-
-        {screen === 'study' && activeDeck && (
-          <section className="study-screen">
-            <div className="study-topbar">
-              <button className="text-link" type="button" onClick={() => setScreen('deck')}>
-                Back to deck
-              </button>
-              <span className="muted">
-                {Math.min(studyIndex + 1, studyQueue.length)} of {studyQueue.length || 0}
-              </span>
-            </div>
-
-            <div className="study-title">
-              <p className="eyebrow">Study</p>
-              <h1>{activeDeck.title}</h1>
-            </div>
-
-            <section className="study-progress panel">
-              <div className="study-progress-copy">
-                <strong>{studyProgress}% complete</strong>
+                <b>{name}</b>
                 <span>
-                  {sessionStats.reviewed} reviewed, {Math.max(0, studyQueue.length - studyIndex)} remaining
+                  {after[level]}
+                  {delta !== 0 && <span className="delta"> {delta > 0 ? `+${delta}` : `−${-delta}`}</span>}
                 </span>
               </div>
-              <div className="progress-track" aria-hidden="true">
-                <span style={{ width: `${studyProgress}%` }} />
-              </div>
-            </section>
-
-            {!studyQueue.length && (
-              <div className="empty-card">
-                <div className="empty-illustration" aria-hidden="true">
-                  <span />
-                  <span />
-                  <span />
-                </div>
-                <h2>No cards ready yet.</h2>
-                <p>Add some cards to this deck, then start studying.</p>
-              </div>
-            )}
-
-            {sessionComplete && (
-              <div className="empty-card">
-              <div className="empty-illustration celebration" aria-hidden="true">
-                  <span />
-                  <span />
-                  <span />
-                </div>
-                <h2>Session complete.</h2>
-                <p>
-                  Reviewed {sessionStats.reviewed} cards. Hard: {sessionStats.hard}, medium: {sessionStats.good}, easy:{' '}
-                  {sessionStats.easy}.
-                </p>
-                <div className="button-row">
-                  <button className="primary-button" type="button" onClick={() => startStudySession(activeDeck.id)}>
-                    Study again
-                  </button>
-                  <button className="secondary-button" type="button" onClick={() => setScreen('deck')}>
-                    Back to deck
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {currentCard && (
-              <>
-                <button
-                  key={currentCard.id}
-                  className={revealed ? 'study-card revealed' : 'study-card'}
-                  type="button"
-                  onClick={() => setRevealed((value) => !value)}
-                >
-                  <div className="flip-card-shell">
-                    <div className={`flip-card-face flip-card-front${currentCard.imageUrls.length > 0 ? ' has-image' : ''}`}>
-                      {currentCard.imageUrls[0] && (
-                        <div
-                          className="flip-card-bg"
-                          style={{ backgroundImage: `url(${currentCard.imageUrls[0]})` }}
-                        />
-                      )}
-                      <p className="eyebrow">Question</p>
-                      <div className="study-copy">
-                        <h2>{currentCard.front}</h2>
-                        <span className="muted">Tap to reveal the answer</span>
-                      </div>
-                    </div>
-                    <div className={`flip-card-face flip-card-back${currentCard.imageUrls.length > 0 ? ' has-image' : ''}`}>
-                      {currentCard.imageUrls[0] && (
-                        <div
-                          className="flip-card-bg"
-                          style={{ backgroundImage: `url(${currentCard.imageUrls[0]})` }}
-                        />
-                      )}
-                      <p className="eyebrow">Answer</p>
-                      <div className="study-copy">
-                        <h2>{currentCard.back}</h2>
-                        <span className="muted">Tap to see the question again</span>
-                      </div>
-                    </div>
-                  </div>
-                </button>
-
-                <div className="study-actions">
-                  {!revealed && (
-                    <form className="answer-form" onSubmit={handleCheckTypedAnswer}>
-                      <label className="answer-input-label">
-                        <span>Type your answer, or tap the card to flip it</span>
-                        <textarea
-                          rows={2}
-                          value={typedAnswer}
-                          onChange={(event) => setTypedAnswer(event.target.value)}
-                          placeholder="Your answer..."
-                          onKeyDown={(event) => {
-                            if (event.key === 'Enter' && !event.shiftKey) {
-                              event.preventDefault()
-                              ;(event.currentTarget.form as HTMLFormElement | null)?.requestSubmit()
-                            }
-                          }}
-                        />
-                      </label>
-                      <button className="primary-button" type="submit" disabled={!typedAnswer.trim()}>
-                        Check answer
-                      </button>
-                    </form>
-                  )}
-
-                  {revealed && answerCorrect !== null && (
-                    <div className={`answer-result ${answerCorrect ? 'correct' : 'incorrect'}`}>
-                      <strong>{answerCorrect ? 'Correct' : 'Not quite'}</strong>
-                      {!answerCorrect && (
-                        <p>
-                          You wrote: <em>{typedAnswer || '(blank)'}</em>
-                        </p>
-                      )}
-                    </div>
-                  )}
-
-                  {revealed && (
-                    <div className="button-row center">
-                      <button className="danger-button" type="button" onClick={() => handleReview('hard')}>
-                        Hard
-                      </button>
-                      <button className="secondary-button" type="button" onClick={() => handleReview('good')}>
-                        Medium
-                      </button>
-                      <button className="primary-button" type="button" onClick={() => handleReview('easy')}>
-                        Easy
-                      </button>
-                    </div>
-                  )}
-
-                  <p className="study-hint muted">Keyboard: <code>space</code> to flip, <code>1</code> hard, <code>2</code> medium, <code>3</code> easy.</p>
-                </div>
-              </>
-            )}
-          </section>
-        )}
-
-        {screen === 'settings' && (
-          <section className="screen-stack">
-            <section className="hero-card">
-              <div>
-                <p className="eyebrow">Settings</p>
-                <h1>Make Flashcraft your own.</h1>
-                <p className="muted">Pick a color theme. Your choice is saved on this device.</p>
-              </div>
-              <button className="secondary-button" type="button" onClick={() => setScreen('decks')}>
-                Back to decks
-              </button>
-            </section>
-
-            <section className="panel">
-              <div className="section-heading">
-                <h2>Theme</h2>
-                <span>Five looks, one click to switch</span>
-              </div>
-              <div className="theme-picker">
-                {THEMES.map((option) => (
-                  <button
-                    key={option.id}
-                    type="button"
-                    className={`theme-swatch${theme === option.id ? ' active' : ''}`}
-                    onClick={() => setTheme(option.id)}
-                  >
-                    <div className="theme-swatch-preview" aria-hidden="true">
-                      {option.swatch.map((color, index) => (
-                        <span key={index} style={{ background: color }} />
-                      ))}
-                    </div>
-                    <div className="theme-swatch-name">
-                      <span>{option.name}</span>
-                      {theme === option.id && <span className="theme-swatch-check">Selected</span>}
-                    </div>
-                    <span className="muted">{option.blurb}</span>
-                  </button>
-                ))}
-              </div>
-            </section>
-          </section>
-        )}
-      </main>
-
-      {previewCard && (
-        <div className="preview-overlay" role="dialog" aria-modal="true">
-          <div className="preview-panel">
-            <div className="preview-topbar">
-              <div>
-                <p className="eyebrow">Card preview</p>
-                <h2>{activeDeck?.title ?? 'Deck'}</h2>
-              </div>
-              <button className="secondary-button" type="button" onClick={() => setPreviewCardId(null)}>
-                Close
-              </button>
-            </div>
-            <button
-              className={previewRevealed ? 'study-card revealed' : 'study-card'}
-              type="button"
-              onClick={() => setPreviewRevealed((value) => !value)}
-            >
-              <div className="flip-card-shell preview-flip-card">
-                <div className={`flip-card-face flip-card-front${previewCard.imageUrls.length > 0 ? ' has-image' : ''}`}>
-                  {previewCard.imageUrls[0] && (
-                    <div
-                      className="flip-card-bg"
-                      style={{ backgroundImage: `url(${previewCard.imageUrls[0]})` }}
-                    />
-                  )}
-                  <p className="eyebrow">Question</p>
-                  <div className="study-copy">
-                    <h2>{previewCard.front}</h2>
-                    <span className="muted">Tap to flip to the answer</span>
-                  </div>
-                </div>
-                <div className={`flip-card-face flip-card-back${previewCard.imageUrls.length > 0 ? ' has-image' : ''}`}>
-                  {previewCard.imageUrls[0] && (
-                    <div
-                      className="flip-card-bg"
-                      style={{ backgroundImage: `url(${previewCard.imageUrls[0]})` }}
-                    />
-                  )}
-                  <p className="eyebrow">Answer</p>
-                  <div className="study-copy">
-                    <h2>{previewCard.back}</h2>
-                    <span className="muted">Tap to flip back to the question</span>
-                  </div>
-                </div>
-              </div>
-            </button>
+            )
+          })}
+        </div>
+        <div className="stats">
+          <div>
+            <b>{firstTimeRight}%</b>right first time
+          </div>
+          <div>
+            <b>{sessionInfo.bestRun}</b>best run
+          </div>
+          <div>
+            <b>{sessionInfo.shaky.length}</b>marked Hard or Again
           </div>
         </div>
+        <div className="streak-line">
+          {renderWeek(!sessionInfo.studiedTodayBefore)}
+          <div>
+            <b>{streak.current}-day streak</b>
+            <div className="row-sub">Your best is {plural(streak.best, 'day')}</div>
+          </div>
+        </div>
+        <div className="sheet-actions">
+          <span className="grow" />
+          <button className="btn" type="button" onClick={leaveStudy}>
+            Done
+          </button>
+          {sessionInfo.shaky.length > 0 ? (
+            <button className="btn primary" type="button" onClick={reviewShakyCards}>
+              Review the {plural(sessionInfo.shaky.length, 'Hard Card')}
+            </button>
+          ) : (
+            <button className="btn primary" type="button" onClick={restartStudy}>
+              Study Again
+            </button>
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  function renderStudyScreen(context: StudyContext) {
+    const remaining = Math.max(0, studyQueue.length - studyIndex - 1)
+    const doneCount = sessionStats.reviewed - sessionStats.again
+    // Card and pile sizes follow the window, so the fly-to-pile motion always lands on the pile.
+    const areaWidth = Math.min(1100, stageWidth - 48)
+    const pileWidth = 120
+    const cardWidth = Math.max(380, Math.min(640, areaWidth - pileWidth * 2 - 64))
+    const cardHeight = Math.round(cardWidth * 0.6)
+    const geometry = {
+      '--card-w': `${cardWidth}px`,
+      '--card-h': `${cardHeight}px`,
+      '--pile-w': `${pileWidth}px`,
+      '--pile-h': `${Math.round(pileWidth * 0.6)}px`,
+      '--fly-x': `${areaWidth / 2 - pileWidth / 2}px`,
+      '--fly-scale': `${pileWidth / cardWidth}`,
+      width: `${areaWidth}px`,
+    } as React.CSSProperties
+    const returnLabel =
+      context.returnTo.screen === 'deck'
+        ? decks.find((deck) => deck.id === context.returnTo.id)?.title ?? 'Back'
+        : context.returnTo.screen === 'folder'
+          ? folders.find((folder) => folder.id === context.returnTo.id)?.title ?? 'Back'
+          : context.returnTo.screen === 'due'
+            ? 'Due Today'
+            : 'All Decks'
+
+    return (
+      <section className="study">
+        <header className="toolbar study-toolbar">
+          <div className="toolbar-left">
+            <button className="btn ghost" type="button" onClick={leaveStudy}>
+              ‹ {returnLabel}
+            </button>
+          </div>
+          <span className="toolbar-title center">{context.title}</span>
+          <div className="toolbar-right">
+            <span className="row-sub">
+              {currentCard ? `${Math.min(studyIndex + 1, studyQueue.length)} of ${studyQueue.length}` : ''}
+            </span>
+          </div>
+        </header>
+        <div className="progress" aria-hidden="true">
+          <i style={{ width: `${studyQueue.length ? (studyIndex / studyQueue.length) * 100 : 0}%` }} />
+        </div>
+        <div className="stage paper" ref={stageRef}>
+          {!studyQueue.length && (
+            <div className="empty">
+              <h2>No cards to study</h2>
+              <p>
+                {context.mixMode === 'due'
+                  ? 'Nothing here is due right now. Try studying all cards instead.'
+                  : 'Add some cards first, then come back.'}
+              </p>
+              <div className="empty-actions">
+                <button className="btn" type="button" onClick={leaveStudy}>
+                  Back
+                </button>
+              </div>
+            </div>
+          )}
+
+          {sessionComplete && renderSummary()}
+
+          {currentCard && (
+            <>
+              <div className={run >= 3 ? 'runline show' : 'runline'}>{run} in a row</div>
+              <div className="table-area" style={geometry}>
+                <div className={remaining ? 'pile left' : 'pile left is-empty'}>
+                  {Array.from({ length: Math.min(remaining, 5) }, (_, index) => (
+                    <i key={index} className="mini" style={{ transform: `translate(${index}px, ${-index * 3}px) rotate(${index % 2 ? 0.8 : -0.6}deg)` }} />
+                  ))}
+                  <b className="pile-count" style={{ marginTop: -Math.min(remaining, 5) * 1.5 }}>
+                    {remaining}
+                  </b>
+                  <span className="pile-cap">To go</span>
+                </div>
+                <div className={doneCount ? 'pile right' : 'pile right is-empty'}>
+                  {Array.from({ length: Math.min(doneCount, 5) }, (_, index) => (
+                    <i key={index} className="mini" style={{ transform: `translate(${index}px, ${-index * 3}px) rotate(${index % 2 ? 0.8 : -0.6}deg)` }} />
+                  ))}
+                  <b key={doneBump} className="pile-count pop" style={{ marginTop: -Math.min(doneCount, 5) * 1.5 }}>
+                    {doneCount}
+                  </b>
+                  <span className="pile-cap">Done</span>
+                </div>
+                <div className="card-stack">
+                  <i className="under" style={{ transform: 'translate(5px, 7px) rotate(0.9deg)' }} />
+                  <i className="under" style={{ transform: 'translate(2px, 3px) rotate(0.4deg)' }} />
+                  <button
+                    key={`${currentCard.id}-${studyIndex}`}
+                    type="button"
+                    className={['study-card', revealed ? 'flipped' : '', leaving ? `to-${leaving}` : 'deal'].join(' ')}
+                    onClick={() => !leaving && setRevealed((value) => !value)}
+                    aria-label={revealed ? 'Show the question' : 'Show the answer'}
+                  >
+                    {renderFaces(
+                      currentCard,
+                      context.kind === 'mix' && currentCardDeck
+                        ? [...folderPath(folders, currentCardDeck.folderId).slice(-1).map((folder) => folder.title), currentCardDeck.title].join(' › ')
+                        : (currentCardDeck?.title ?? ''),
+                      'Click or press space to flip',
+                      'How well did you know it?',
+                    )}
+                  </button>
+                </div>
+                {levelUpKey > 0 && (
+                  <span key={levelUpKey} className="float">
+                    +1 level
+                  </span>
+                )}
+              </div>
+
+              <div className="study-actions">
+                {!ratingsShown && (
+                  <form className="answer-form" onSubmit={handleCheckTypedAnswer}>
+                    <input
+                      type="text"
+                      value={typedAnswer}
+                      onChange={(event) => setTypedAnswer(event.target.value)}
+                      placeholder="Type the answer, or just flip the card"
+                      spellCheck
+                    />
+                    <button className="btn primary" type="submit" disabled={!typedAnswer.trim()}>
+                      Check
+                    </button>
+                  </form>
+                )}
+
+                {answerCheck && (
+                  <div className={`verdict ${answerCheck.verdict}`}>
+                    {answerCheck.verdict === 'correct' && <b>Correct.</b>}
+                    {answerCheck.verdict === 'almost' && (
+                      <>
+                        <b>Almost. Check the spelling:</b>
+                        <span>
+                          you wrote{' '}
+                          <em>
+                            <DiffText parts={answerCheck.typed} mark="extra" />
+                          </em>
+                          , it's{' '}
+                          <em>
+                            <DiffText parts={answerCheck.expected} mark="missing" />
+                          </em>
+                        </span>
+                        <button
+                          className="link"
+                          type="button"
+                          onClick={() => setAnswerCheck({ ...answerCheck, verdict: 'correct' })}
+                        >
+                          Count as correct
+                        </button>
+                      </>
+                    )}
+                    {answerCheck.verdict === 'wrong' && (
+                      <>
+                        <b>Not quite.</b>
+                        <span>
+                          You wrote <em>{typedAnswer}</em>
+                        </span>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                <div className={ratingsShown ? 'rate' : 'rate off'} aria-hidden={!ratingsShown}>
+                  {(
+                    [
+                      ['again', 'Again', '1'],
+                      ['hard', 'Hard', '2'],
+                      ['good', 'Medium', '3'],
+                      ['easy', 'Easy', '4'],
+                    ] as Array<[ReviewRating, string, string]>
+                  ).map(([rating, label, key]) => (
+                    <button
+                      key={rating}
+                      type="button"
+                      tabIndex={ratingsShown ? 0 : -1}
+                      className={
+                        rating === (answerCheck?.verdict === 'wrong' ? 'again' : 'easy') ? 'btn primary' : 'btn'
+                      }
+                      onClick={() => handleReview(rating)}
+                    >
+                      {label}
+                      <small>
+                        <kbd>{key}</kbd>
+                        {nextReviewLabel(currentCard, rating)}
+                      </small>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      </section>
+    )
+  }
+
+  return (
+    <div className={screen === 'study' ? 'app is-study' : 'app'}>
+      {screen !== 'study' && renderSidebar()}
+      <main className="main">
+        {screen !== 'study' && renderToolbar()}
+        {syncStatus === 'error' && (
+          <div className="save-error">Flashcraft couldn't save your latest changes. It will keep trying.</div>
+        )}
+        {screen === 'decks' && renderDecksScreen()}
+        {screen === 'folder' && activeFolder && renderFolderScreen(activeFolder)}
+        {screen === 'due' && renderDueScreen()}
+        {screen === 'deck' && activeDeck && renderDeckScreen(activeDeck)}
+        {screen === 'settings' && renderSettingsScreen()}
+        {screen === 'study' && studyContext && renderStudyScreen(studyContext)}
+      </main>
+
+      {deckComposerOpen && renderDeckSheet()}
+      {folderComposerOpen && renderFolderSheet()}
+      {cardComposerOpen && renderCardSheet()}
+
+      {previewCard && (
+        <Sheet onClose={() => setPreviewCardId(null)} wide>
+          <div className="preview">
+            <div className="preview-card">
+              <button
+                type="button"
+                className={previewRevealed ? 'study-card flipped' : 'study-card'}
+                onClick={() => setPreviewRevealed((value) => !value)}
+              >
+                {renderFaces(previewCard, activeDeck?.title ?? '', 'Click to flip', 'Click to flip back')}
+              </button>
+            </div>
+            <div className="sheet-actions">
+              <button
+                className="btn"
+                type="button"
+                onClick={() => {
+                  setPreviewCardId(null)
+                  openCardEditor(previewCard)
+                }}
+              >
+                Edit
+              </button>
+              <span className="grow" />
+              <button className="btn primary" type="button" onClick={() => setPreviewCardId(null)}>
+                Done
+              </button>
+            </div>
+          </div>
+        </Sheet>
       )}
 
       {toast && (
-        <div className={`toast toast-${toast.tone}`} role="status" aria-live="polite">
+        <div key={toast.id} className={`toast toast-${toast.tone}`} role="status" aria-live="polite">
           <span>{toast.message}</span>
           {toast.actionLabel && toast.onAction && (
             <button
-              className="toast-action"
               type="button"
               onClick={() => {
                 toast.onAction?.()

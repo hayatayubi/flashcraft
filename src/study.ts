@@ -1,4 +1,4 @@
-import type { Card, ReviewRating, StudyPreset } from './types'
+import type { Card, MixMode, ReviewRating, StudyPreset } from './types'
 
 const hourMs = 60 * 60 * 1000
 const dayMs = 24 * hourMs
@@ -55,6 +55,22 @@ export function daysUntil(value: string | null) {
   target.setHours(0, 0, 0, 0)
 
   return Math.round((target.getTime() - today.getTime()) / dayMs)
+}
+
+export function shuffle<T>(items: T[]): T[] {
+  const result = [...items]
+  for (let index = result.length - 1; index > 0; index -= 1) {
+    const swap = Math.floor(Math.random() * (index + 1))
+    ;[result[index], result[swap]] = [result[swap], result[index]]
+  }
+  return result
+}
+
+// A revision mix: every card (or every due card) from the chosen decks, shuffled together.
+export function buildMixQueue(cards: Card[], deckIds: string[], mode: MixMode) {
+  const scope = new Set(deckIds)
+  const inScope = cards.filter((card) => scope.has(card.deckId) && (mode === 'all' || isDue(card)))
+  return shuffle(inScope).map((card) => card.id)
 }
 
 export function buildStudyQueue(cards: Card[], deckId: string | null, preset: StudyPreset) {

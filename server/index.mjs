@@ -1,8 +1,4 @@
-import cookieParser from 'cookie-parser'
-import bcrypt from 'bcryptjs'
-import dotenv from 'dotenv'
 import express from 'express'
-import jwt from 'jsonwebtoken'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -10,19 +6,26 @@ import { fileURLToPath } from 'node:url'
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 const projectRoot = path.resolve(__dirname, '..')
-dotenv.config({ path: path.join(projectRoot, '.env') })
 const dataDirectory = process.env.FLASHCRAFT_DATA_DIR || path.join(projectRoot, 'server', 'data')
 const usersFile = path.join(dataDirectory, 'users.json')
 const statesFile = path.join(dataDirectory, 'states.json')
-const authCookieName = 'flashcraft_session'
+const imagesDirectory = path.join(dataDirectory, 'images')
+const imageTypes = {
+  'image/gif': 'gif',
+  'image/heic': 'heic',
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/svg+xml': 'svg',
+  'image/webp': 'webp',
+}
 const port = Number(process.env.PORT || 3001)
-const jwtSecret = process.env.JWT_SECRET || 'flashcraft-local-dev-secret'
-const isProduction = process.env.NODE_ENV === 'production'
 
 function ensureDataStore() {
   if (!fs.existsSync(dataDirectory)) {
     fs.mkdirSync(dataDirectory, { recursive: true })
   }
+
+  fs.mkdirSync(imagesDirectory, { recursive: true })
 
   if (!fs.existsSync(usersFile)) {
     writeJson(usersFile, [])
@@ -47,10 +50,6 @@ function writeJson(filePath, value) {
   fs.renameSync(tempFile, filePath)
 }
 
-function normaliseEmail(email) {
-  return email.trim().toLowerCase()
-}
-
 function sanitizeUser(user) {
   return {
     createdAt: user.createdAt,
@@ -59,21 +58,6 @@ function sanitizeUser(user) {
     name: user.name,
   }
 }
-
-function createToken(user) {
-  return jwt.sign({ sub: user.id }, jwtSecret, { expiresIn: '14d' })
-}
-
-function setSessionCookie(response, user) {
-  response.cookie(authCookieName, createToken(user), {
-    httpOnly: true,
-    maxAge: 14 * 24 * 60 * 60 * 1000,
-    sameSite: 'lax',
-    secure: isProduction,
-  })
-}
-
-const localMode = process.env.FLASHCRAFT_LOCAL_MODE === '1'
 
 function ensureLocalUser() {
   const users = readJson(usersFile, [])
@@ -102,33 +86,9 @@ function ensureLocalUser() {
   return localUser
 }
 
-function getCurrentUser(request) {
-  if (localMode) {
-    return ensureLocalUser()
-  }
-
-  const token = request.cookies?.[authCookieName]
-  if (!token) return null
-
-  try {
-    const decoded = jwt.verify(token, jwtSecret)
-    const userId = typeof decoded === 'object' && decoded ? decoded.sub : null
-    if (typeof userId !== 'string') return null
-    const users = readJson(usersFile, [])
-    return users.find((user) => user.id === userId) ?? null
-  } catch {
-    return null
-  }
-}
-
-function requireAuth(request, response, next) {
-  const user = getCurrentUser(request)
-  if (!user) {
-    response.status(401).json({ error: 'You must sign in to access this feature.' })
-    return
-  }
-
-  request.user = user
+// Flashcraft is a single-person Mac app: every request belongs to the one local user.
+function requireUser(request, _response, next) {
+  request.user = ensureLocalUser()
   next()
 }
 
@@ -136,6 +96,7 @@ function validateStatePayload(state) {
   if (!state || typeof state !== 'object') return false
   if (!Array.isArray(state.decks) || !Array.isArray(state.cards)) return false
   if (!(typeof state.activeDeckId === 'string' || state.activeDeckId === null)) return false
+  if (state.folders !== undefined && !Array.isArray(state.folders)) return false
   return true
 }
 
@@ -143,79 +104,22 @@ ensureDataStore()
 
 const app = express()
 
-app.use(express.json({ limit: '4mb' }))
-app.use(cookieParser())
+app.use(express.json({ limit: '25mb' }))
 
 app.get('/api/health', (_request, response) => {
   response.json({ ok: true })
 })
 
-app.get('/api/auth/session', (request, response) => {
-  const user = getCurrentUser(request)
-  response.json({ user: user ? sanitizeUser(user) : null })
+app.get('/api/session', (_request, response) => {
+  response.json({ user: sanitizeUser(ensureLocalUser()) })
 })
 
-app.post('/api/auth/register', async (request, response) => {
-  const name = typeof request.body?.name === 'string' ? request.body.name.trim() : ''
-  const email = typeof request.body?.email === 'string' ? normaliseEmail(request.body.email) : ''
-  const password = typeof request.body?.password === 'string' ? request.body.password : ''
-
-  if (!name || !email || password.length < 8) {
-    response.status(400).json({ error: 'Enter a name, a valid email, and a password with at least 8 characters.' })
-    return
-  }
-
-  const users = readJson(usersFile, [])
-  if (users.some((user) => user.email === email)) {
-    response.status(409).json({ error: 'An account already exists for that email address.' })
-    return
-  }
-
-  const user = {
-    createdAt: new Date().toISOString(),
-    email,
-    id: crypto.randomUUID(),
-    name,
-    passwordHash: await bcrypt.hash(password, 10),
-  }
-
-  users.push(user)
-  writeJson(usersFile, users)
-
-  const states = readJson(statesFile, {})
-  states[user.id] = {
-    activeDeckId: null,
-    cards: [],
-    decks: [],
-    updatedAt: new Date().toISOString(),
-  }
-  writeJson(statesFile, states)
-
-  setSessionCookie(response, user)
-  response.status(201).json({ user: sanitizeUser(user) })
-})
-
-app.post('/api/auth/login', async (request, response) => {
-  const email = typeof request.body?.email === 'string' ? normaliseEmail(request.body.email) : ''
-  const password = typeof request.body?.password === 'string' ? request.body.password : ''
-  const users = readJson(usersFile, [])
-  const user = users.find((entry) => entry.email === email)
-
-  if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
-    response.status(401).json({ error: 'Incorrect email or password.' })
-    return
-  }
-
-  setSessionCookie(response, user)
-  response.json({ user: sanitizeUser(user) })
-})
-
-app.get('/api/app-state', requireAuth, (request, response) => {
+app.get('/api/app-state', requireUser, (request, response) => {
   const states = readJson(statesFile, {})
   response.json({ state: states[request.user.id] ?? null })
 })
 
-app.put('/api/app-state', requireAuth, (request, response) => {
+app.put('/api/app-state', requireUser, (request, response) => {
   const state = request.body?.state
   if (!validateStatePayload(state)) {
     response.status(400).json({ error: 'State payload is invalid.' })
@@ -231,6 +135,31 @@ app.put('/api/app-state', requireAuth, (request, response) => {
   response.json({ ok: true, savedAt: states[request.user.id].updatedAt })
 })
 
+// Card pictures are stored as separate files so they never bloat the deck data.
+app.post('/api/images', requireUser, express.raw({ limit: '25mb', type: 'image/*' }), (request, response) => {
+  const contentType = String(request.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase()
+  const extension = imageTypes[contentType]
+  if (!extension || !Buffer.isBuffer(request.body) || request.body.length === 0) {
+    response.status(400).json({ error: 'That file is not a supported image.' })
+    return
+  }
+
+  const fileName = `${crypto.randomUUID()}.${extension}`
+  fs.writeFileSync(path.join(imagesDirectory, fileName), request.body)
+  response.status(201).json({ url: `/api/images/${fileName}` })
+})
+
+app.get('/api/images/:fileName', requireUser, (request, response) => {
+  const { fileName } = request.params
+  if (!/^[0-9a-f-]{36}\.[a-z]{3,4}$/.test(fileName)) {
+    response.status(404).end()
+    return
+  }
+  response.sendFile(path.join(imagesDirectory, fileName), { maxAge: '365d', immutable: true }, (error) => {
+    if (error && !response.headersSent) response.status(404).end()
+  })
+})
+
 const distDirectory = process.env.FLASHCRAFT_DIST_DIR || path.join(projectRoot, 'dist')
 if ((process.env.NODE_ENV === 'production' || process.env.FLASHCRAFT_SERVE_STATIC === '1') && fs.existsSync(distDirectory)) {
   app.use(express.static(distDirectory))
@@ -239,12 +168,17 @@ if ((process.env.NODE_ENV === 'production' || process.env.FLASHCRAFT_SERVE_STATI
   })
 }
 
+// Only accept connections from this Mac, never from other devices on the network.
+const host = process.env.FLASHCRAFT_HOST || '127.0.0.1'
+
 export function startServer({ port: customPort } = {}) {
-  return new Promise((resolve) => {
-    const server = app.listen(customPort ?? port, () => {
+  return new Promise((resolve, reject) => {
+    const server = app.listen(customPort ?? port, host)
+    server.once('error', reject)
+    server.once('listening', () => {
       const address = server.address()
       const boundPort = typeof address === 'object' && address ? address.port : port
-      console.log(`Flashcraft server running on http://localhost:${boundPort}`)
+      console.log(`Flashcraft server running on http://${host}:${boundPort}`)
       resolve({ server, port: boundPort })
     })
   })

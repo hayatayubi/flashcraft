@@ -4,8 +4,18 @@ export type Deck = {
   dailyGoal: number
   description: string
   examDate: string | null
+  folderId: string | null
   id: string
   tags: string[]
+  title: string
+  updatedAt: string
+}
+
+export type Folder = {
+  createdAt: string
+  description: string
+  id: string
+  parentId: string | null
   title: string
   updatedAt: string
 }
@@ -35,11 +45,17 @@ export type Card = {
 export type ReviewRating = 'again' | 'hard' | 'good' | 'easy'
 export type StudyMode = 'flip' | 'write'
 export type StudyPreset = 'due' | 'mixed' | 'new' | 'starred' | 'weak'
+export type MixMode = 'all' | 'due'
 
 export type AppState = {
   activeDeckId: string | null
+  /** Cards studied per local calendar day, e.g. { '2026-12-09': 14 }. Drives the streak and daily goal. */
+  activity: Record<string, number>
   cards: Card[]
+  /** How many cards a day counts as hitting the goal. */
+  dailyGoal: number
   decks: Deck[]
+  folders: Folder[]
 }
 
 export type AuthUser = {

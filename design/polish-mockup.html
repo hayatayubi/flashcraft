@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Flashcraft polish mock-up</title>
+<style>
+  /* Mock-up only. Every frame is drawn at the app's real window size: 1280 × 820. */
+  :root {
+    --accent: #c43f7e;          /* Blossom, slightly calmer than today's #d94c97 */
+    --accent-hover: #ad3570;
+    --accent-soft: #fbe8f1;
+    --bg: #fbfafa;
+    --sidebar: #f1eff0;
+    --surface: #ffffff;
+    --line: #e6e3e4;
+    --line-soft: #efecee;
+    --text: #1f1d1e;
+    --text-2: #6b6669;
+    --text-3: #9a9497;
+    --due: #b4372f;
+    --ui: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', sans-serif;
+    --card: Charter, 'Iowan Old Style', Georgia, serif;
+  }
+  .dark {
+    --accent: #e0629c; --accent-hover: #ea7aac; --accent-soft: #3a2230;
+    --bg: #1e1d1e; --sidebar: #262426; --surface: #2a282a; --line: #3a3739; --line-soft: #333032;
+    --text: #f2eff0; --text-2: #a8a2a5; --text-3: #7d777a; --due: #f08a80;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 32px 0 80px; background: #d9d6d8; font: 13px/1.45 var(--ui); color: #2a2a2a; -webkit-font-smoothing: antialiased; }
+  .label { width: 1280px; margin: 48px auto 10px; font-size: 13px; color: #3a3a3a; }
+  .label b { font-size: 15px; display: block; margin-bottom: 2px; }
+  .note { width: 1280px; margin: 0 auto 14px; color: #555; font-size: 13px; }
+  .note li { margin: 2px 0; }
+
+  /* Window */
+  .win { width: 1280px; height: 820px; margin: 0 auto; border-radius: 10px; overflow: hidden; display: flex; background: var(--bg); color: var(--text); box-shadow: 0 0 0 .5px rgba(0,0,0,.25), 0 22px 60px rgba(0,0,0,.28); position: relative; }
+  .lights { position: absolute; top: 18px; left: 18px; display: flex; gap: 8px; z-index: 3; }
+  .lights i { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; box-shadow: inset 0 0 0 .5px rgba(0,0,0,.15); }
+  .lights i:nth-child(2) { background: #febc2e; } .lights i:nth-child(3) { background: #28c840; }
+
+  /* Sidebar (Mac source list) */
+  .side { width: 232px; flex: none; background: var(--sidebar); border-right: 1px solid var(--line); padding: 52px 10px 12px; display: flex; flex-direction: column; gap: 2px; }
+  .side h6 { margin: 14px 10px 4px; font-size: 11px; font-weight: 600; color: var(--text-3); }
+  .row { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 10px; border-radius: 6px; color: var(--text); font-size: 13px; }
+  .row .n { margin-left: auto; color: var(--text-3); font-variant-numeric: tabular-nums; font-size: 12px; }
+  .row.sel { background: var(--accent); color: #fff; }
+  .row.sel .n, .row.sel svg { color: #fff; opacity: .9; }
+  .row svg { width: 16px; height: 16px; color: var(--accent); flex: none; }
+  .row .tw { width: 10px; color: var(--text-3); font-size: 9px; flex: none; text-align: center; }
+  .row.sel .tw { color: #fff; }
+  .indent1 { padding-left: 28px; } .indent2 { padding-left: 46px; }
+  .side .spacer { flex: 1; }
+
+  /* Main pane */
+  .main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .toolbar { height: 52px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 20px; border-bottom: 1px solid var(--line-soft); }
+  .toolbar .crumb { color: var(--text-3); font-size: 13px; }
+  .toolbar .title { font-size: 15px; font-weight: 600; }
+  .toolbar .grow { flex: 1; }
+  .btn { height: 28px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font: 500 13px var(--ui); display: inline-flex; align-items: center; gap: 6px; box-shadow: 0 .5px 1px rgba(0,0,0,.06); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.ghost { border-color: transparent; background: transparent; box-shadow: none; color: var(--text-2); }
+  .search { height: 28px; width: 200px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); padding: 0 10px; color: var(--text-3); display: flex; align-items: center; gap: 6px; }
+  .content { flex: 1; overflow: hidden; padding: 22px 28px; }
+  h1 { font: 600 24px/1.2 var(--ui); letter-spacing: -.01em; margin: 0 0 4px; }
+  .meta { color: var(--text-2); margin-bottom: 20px; }
+  .meta .due { color: var(--due); font-weight: 500; }
+
+  /* Lists (instead of card grids) */
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-weight: 500; font-size: 12px; color: var(--text-3); padding: 6px 10px; border-bottom: 1px solid var(--line); }
+  td { padding: 9px 10px; border-bottom: 1px solid var(--line-soft); vertical-align: middle; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; width: 80px; }
+  td .sub { color: var(--text-3); font-size: 12px; }
+  td .nm { display: flex; align-items: center; gap: 10px; }
+  td .nm svg { width: 18px; height: 18px; color: var(--accent); flex: none; }
+  .ck { width: 15px; height: 15px; border-radius: 4px; border: 1px solid #c9c4c6; background: var(--surface); display: inline-grid; place-items: center; }
+  .ck.on { background: var(--accent); border-color: var(--accent); }
+  .ck.on::after { content: ''; width: 7px; height: 4px; border: 2px solid #fff; border-top: 0; border-right: 0; transform: rotate(-45deg) translate(1px,-1px); }
+  .duepill { color: var(--due); font-weight: 600; }
+  .zero { color: var(--text-3); }
+  tr.dim td { color: var(--text-3); }
+  .chev { color: var(--text-3); width: 20px; text-align: right; }
+
+  .selbar { position: absolute; left: 232px; right: 0; bottom: 0; height: 56px; border-top: 1px solid var(--line); background: var(--surface); display: flex; align-items: center; gap: 14px; padding: 0 28px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; height: 26px; }
+  .seg span { padding: 0 10px; display: grid; place-items: center; font-size: 12px; color: var(--text-2); }
+  .seg span.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+  /* Study */
+  .study { flex: 1; display: flex; flex-direction: column; }
+  .study .toolbar { padding-left: 92px; }
+  .bar { height: 3px; background: var(--line-soft); } .bar i { display: block; height: 100%; background: var(--accent); }
+  .stage { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; padding-bottom: 30px; }
+  .index { width: 640px; min-height: 360px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 1px 2px rgba(0,0,0,.05), 0 8px 24px rgba(0,0,0,.06); padding: 26px 34px; display: flex; flex-direction: column; }
+  .index .from { font-size: 12px; color: var(--text-3); }
+  .index .q { font: 28px/1.35 var(--card); margin: auto 0; text-align: center; color: var(--text); }
+  .index .a { font: 24px/1.4 var(--card); text-align: center; border-top: 1px solid var(--line); padding-top: 18px; margin-top: 4px; }
+  .index .q.small { font-size: 21px; color: var(--text-2); margin: 26px 0 18px; }
+  .hint { color: var(--text-3); font-size: 12px; }
+  kbd { font: 500 11px var(--ui); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; color: var(--text-2); background: var(--surface); }
+  .answer { width: 640px; display: flex; gap: 8px; }
+  .answer .field { flex: 1; height: 36px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); padding: 0 12px; display: flex; align-items: center; color: var(--text-3); font-size: 14px; }
+  .answer .field.focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); color: var(--text); }
+  .answer .btn { height: 36px; }
+  .rate { display: flex; gap: 8px; }
+  .rate .btn { height: 44px; width: 132px; flex-direction: column; gap: 0; justify-content: center; line-height: 1.2; }
+  .rate .btn small { font-weight: 400; color: var(--text-3); font-size: 11px; }
+  .rate .btn.primary small { color: rgba(255,255,255,.8); }
+  .verdict { width: 640px; border-radius: 8px; padding: 10px 14px; background: #fdf3e2; color: #7a4a00; border: 1px solid #f0d9ad; font-size: 13px; display: flex; gap: 10px; align-items: baseline; }
+  .dark .verdict { background: #3a2f1c; border-color: #5a4724; color: #f0c98a; }
+  .verdict b { font-weight: 600; }
+  .ins { background: rgba(16,150,100,.18); border-radius: 2px; font-weight: 600; }
+  .verdict a { margin-left: auto; color: inherit; }
+
+  /* Deck page + sheet */
+  .cardrow td:first-child { width: 46%; }
+  .scrim { position: absolute; inset: 0; background: rgba(0,0,0,.18); }
+  .sheet { position: absolute; top: 52px; left: 50%; transform: translateX(-50%); width: 560px; background: var(--surface); border-radius: 0 0 12px 12px; box-shadow: 0 18px 50px rgba(0,0,0,.25); padding: 20px 22px; z-index: 4; }
+  .sheet h3 { margin: 0 0 14px; font-size: 15px; }
+  .sheet label { display: block; font-size: 12px; color: var(--text-2); margin: 10px 0 5px; }
+  .sheet .ta { border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; min-height: 64px; font: 15px/1.4 var(--card); color: var(--text); }
+  .sheet .ta.focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .sq { text-decoration: underline wavy #e0473c; text-underline-offset: 3px; }
+  .sheet .foot { display: flex; gap: 8px; margin-top: 16px; align-items: center; }
+  .sheet .foot .grow { flex: 1; }
+
+  .empty { margin: 120px auto 0; text-align: center; max-width: 360px; color: var(--text-2); }
+  .empty b { display: block; color: var(--text); font-size: 15px; margin-bottom: 4px; }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="folder" viewBox="0 0 20 20"><path d="M2.5 5.5a1.5 1.5 0 0 1 1.5-1.5h3.6l1.6 1.8H16a1.5 1.5 0 0 1 1.5 1.5v7.7a1.5 1.5 0 0 1-1.5 1.5H4a1.5 1.5 0 0 1-1.5-1.5z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></symbol>
+  <symbol id="deck" viewBox="0 0 20 20"><rect x="3" y="6" width="12" height="10" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 3.5h9.5A1.5 1.5 0 0 1 17 5v8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+  <symbol id="stack" viewBox="0 0 20 20"><path d="M3 7l7-3.5L17 7l-7 3.5z M3 10.5l7 3.5 7-3.5 M3 14l7 3.5 7-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></symbol>
+  <symbol id="clock" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10 6v4.3l2.8 1.7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+  <symbol id="gear" viewBox="0 0 20 20"><circle cx="10" cy="10" r="2.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10 2.8v2M10 15.2v2M2.8 10h2M15.2 10h2M4.9 4.9l1.4 1.4M13.7 13.7l1.4 1.4M4.9 15.1l1.4-1.4M13.7 6.3l1.4-1.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+</svg>
+
+<!-- ============ 1 ============ -->
+<div class="label"><b>1 · Folder view: Microbio</b>A Mac sidebar replaces the floating header and the big "hero" card. Decks are a tidy list, not a grid of cards.</div>
+<ul class="note">
+  <li>Folders (and folders inside folders) live in the sidebar with disclosure arrows, like Finder and Notes.</li>
+  <li>The revision mix is built right in the list: tick decks and a bar appears at the bottom. No separate panel.</li>
+  <li>"Due" counts are the only red on the page, so they stand out.</li>
+</ul>
+<div class="win">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <aside class="side">
+    <div class="row"><svg><use href="#stack"/></svg>All Decks<span class="n">57</span></div>
+    <div class="row"><svg><use href="#clock"/></svg>Due Today<span class="n">19</span></div>
+    <h6>Folders</h6>
+    <div class="row sel"><span class="tw">▼</span><svg><use href="#folder"/></svg>Microbio<span class="n">13</span></div>
+    <div class="row indent1"><span class="tw">▶</span><svg><use href="#folder"/></svg>Weeks 3–4<span class="n">6</span></div>
+    <div class="row"><span class="tw">▶</span><svg><use href="#folder"/></svg>Biochem<span class="n">31</span></div>
+    <div class="row"><span class="tw"></span><svg><use href="#folder"/></svg>Spanish<span class="n">13</span></div>
+    <div class="spacer"></div>
+    <div class="row" style="color:var(--text-2)"><svg style="color:var(--text-2)"><use href="#gear"/></svg>Settings</div>
+  </aside>
+  <section class="main">
+    <div class="toolbar">
+      <span class="crumb">Folders ›</span><span class="title">Microbio</span>
+      <span class="grow"></span>
+      <div class="search">⌕ Search cards</div>
+      <button class="btn">New Deck</button>
+      <button class="btn primary">Study All</button>
+    </div>
+    <div class="content">
+      <h1>Microbio</h1>
+      <div class="meta">BIO2041 · 4 decks · 13 cards · <span class="due">13 due</span></div>
+      <table>
+        <tr><th style="width:34px"></th><th>Name</th><th class="num">Cards</th><th class="num">Due</th><th style="width:150px">Last studied</th><th class="chev"></th></tr>
+        <tr><td><span class="ck on"></span></td><td><div class="nm"><svg><use href="#folder"/></svg><div>Weeks 3–4<div class="sub">Folder · 2 decks (ticking a folder includes everything inside it)</div></div></div></td><td class="num">6</td><td class="num duepill">6</td><td class="sub">3 days ago</td><td class="chev">›</td></tr>
+        <tr><td><span class="ck on"></span></td><td><div class="nm"><svg><use href="#deck"/></svg><div>Presentation 1<div class="sub">Intro to bacteria</div></div></div></td><td class="num">4</td><td class="num duepill">4</td><td class="sub">Yesterday</td><td class="chev">›</td></tr>
+        <tr class="dim"><td><span class="ck"></span></td><td><div class="nm"><svg><use href="#deck"/></svg><div>Presentation 2<div class="sub">Gram staining</div></div></div></td><td class="num">3</td><td class="num zero">0</td><td class="sub">Today, 14:20</td><td class="chev">›</td></tr>
+      </table>
+    </div>
+    <div class="selbar">
+      <b>3 decks selected</b><span style="color:var(--text-2)">10 cards, shuffled together</span>
+      <span class="seg"><span class="on">All cards</span><span>Due only</span></span>
+      <span style="flex:1"></span>
+      <button class="btn ghost">Clear</button>
+      <button class="btn primary">Study Selected</button>
+    </div>
+  </section>
+</div>
+
+<!-- ============ 2 ============ -->
+<div class="label"><b>2 · Studying: a near miss</b>Focus mode. The sidebar hides and the card looks like a real index card.</div>
+<ul class="note">
+  <li>Card text is set in Charter, a book serif that ships with every Mac, so it reads like a printed card. The rest of the app uses the Mac's own system font.</li>
+  <li>Each rating button says when you'll see the card next ("2 days"), with its keyboard number beside it.</li>
+  <li>A thin progress line under the toolbar replaces the big "% complete" box.</li>
+</ul>
+<div class="win">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <section class="main study">
+    <div class="toolbar"><button class="btn ghost">‹ Microbio</button><span class="grow"></span><span class="title" style="font-weight:500">Microbio · Revision mix</span><span class="grow"></span><span class="crumb">6 of 11</span></div>
+    <div class="bar"><i style="width:45%"></i></div>
+    <div class="stage">
+      <div class="index">
+        <div class="from">Presentation 1</div>
+        <div class="q small">Which organelle makes ATP?</div>
+        <div class="a">Mitochondria</div>
+      </div>
+      <div class="verdict"><b>Almost. Check the spelling:</b><span>you wrote mito<span class="ins">c</span>ondria, it's mito<span class="ins">ch</span>ondria</span><a href="#">Count as correct</a></div>
+      <div class="rate">
+        <button class="btn">Again<small><kbd>1</kbd> 10 min</small></button>
+        <button class="btn">Hard<small><kbd>2</kbd> 1 day</small></button>
+        <button class="btn">Medium<small><kbd>3</kbd> 2 days</small></button>
+        <button class="btn primary">Easy<small><kbd style="background:transparent;color:#fff;border-color:rgba(255,255,255,.5)">4</kbd> 4 days</small></button>
+      </div>
+    </div>
+  </section>
+</div>
+
+<!-- ============ 3 ============ -->
+<div class="label"><b>3 · Studying: before you answer</b></div>
+<div class="win">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <section class="main study">
+    <div class="toolbar"><button class="btn ghost">‹ Presentation 2</button><span class="grow"></span><span class="title" style="font-weight:500">Presentation 2</span><span class="grow"></span><span class="crumb">2 of 3</span></div>
+    <div class="bar"><i style="width:33%"></i></div>
+    <div class="stage">
+      <div class="index">
+        <div class="from">Presentation 2</div>
+        <div class="q">What colour do Gram-positive bacteria stain?</div>
+      </div>
+      <div class="answer"><div class="field focus">purple|</div><button class="btn primary">Check</button></div>
+      <div class="hint">Press <kbd>return</kbd> to check, or <kbd>space</kbd> to just show the answer</div>
+    </div>
+  </section>
+</div>
+
+<!-- ============ 4 ============ -->
+<div class="label"><b>4 · A deck, adding a card</b>Cards are a two-column list. Adding or editing opens a Mac-style sheet instead of a form pushed into the page.</div>
+<ul class="note">
+  <li>The red squiggle is the Mac spell checker; right-click it for suggestions (already built).</li>
+  <li>Question and answer fields use the same card serif, so you see roughly how the card will look.</li>
+</ul>
+<div class="win">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <aside class="side">
+    <div class="row"><svg><use href="#stack"/></svg>All Decks<span class="n">57</span></div>
+    <div class="row"><svg><use href="#clock"/></svg>Due Today<span class="n">19</span></div>
+    <h6>Folders</h6>
+    <div class="row sel"><span class="tw">▼</span><svg><use href="#folder"/></svg>Microbio<span class="n">13</span></div>
+    <div class="row indent1"><span class="tw">▶</span><svg><use href="#folder"/></svg>Weeks 3–4<span class="n">6</span></div>
+    <div class="row"><span class="tw">▶</span><svg><use href="#folder"/></svg>Biochem<span class="n">31</span></div>
+    <div class="row"><span class="tw"></span><svg><use href="#folder"/></svg>Spanish<span class="n">13</span></div>
+    <div class="spacer"></div>
+    <div class="row" style="color:var(--text-2)"><svg style="color:var(--text-2)"><use href="#gear"/></svg>Settings</div>
+  </aside>
+  <section class="main">
+    <div class="toolbar">
+      <span class="crumb">Microbio ›</span><span class="title">Presentation 2</span>
+      <span class="grow"></span>
+      <button class="btn">Edit Deck</button>
+      <button class="btn">Add Card</button>
+      <button class="btn primary">Study</button>
+    </div>
+    <div class="content">
+      <h1>Presentation 2</h1>
+      <div class="meta">Gram staining · 3 cards · <span class="zero">nothing due</span></div>
+      <table>
+        <tr class="cardrow"><th>Question</th><th>Answer</th><th style="width:130px">Next review</th></tr>
+        <tr class="cardrow"><td>What colour do Gram-positive bacteria stain?</td><td>Purple</td><td class="sub">In 2 days</td></tr>
+        <tr class="cardrow"><td>What colour do Gram-negative bacteria stain?</td><td>Pink / red</td><td class="sub">In 2 days</td></tr>
+        <tr class="cardrow"><td>Which reagent decolourises the cells?</td><td>Alcohol or acetone</td><td class="sub">Tomorrow</td></tr>
+      </table>
+    </div>
+  </section>
+  <div class="scrim"></div>
+  <div class="sheet">
+    <h3>New Card in Presentation 2</h3>
+    <label>Question</label>
+    <div class="ta focus">What is the mordant step in a Gram <span class="sq">stian</span>?</div>
+    <label>Answer</label>
+    <div class="ta" style="min-height:52px;color:var(--text-3)">Write the answer</div>
+    <div class="foot"><button class="btn">Add Picture…</button><span class="grow"></span><button class="btn">Cancel</button><button class="btn primary">Add Card</button></div>
+  </div>
+</div>
+
+<!-- ============ 5 ============ -->
+<div class="label"><b>5 · Dark mode</b>Follows the Mac's Light/Dark setting automatically. Your colour themes still change the accent colour.</div>
+<div class="win dark">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <aside class="side">
+    <div class="row"><svg><use href="#stack"/></svg>All Decks<span class="n">57</span></div>
+    <div class="row sel"><svg><use href="#clock"/></svg>Due Today<span class="n">19</span></div>
+    <h6>Folders</h6>
+    <div class="row"><span class="tw">▶</span><svg><use href="#folder"/></svg>Microbio<span class="n">13</span></div>
+    <div class="row"><span class="tw">▶</span><svg><use href="#folder"/></svg>Biochem<span class="n">31</span></div>
+    <div class="row"><span class="tw"></span><svg><use href="#folder"/></svg>Spanish<span class="n">13</span></div>
+    <div class="spacer"></div>
+    <div class="row" style="color:var(--text-2)"><svg style="color:var(--text-2)"><use href="#gear"/></svg>Settings</div>
+  </aside>
+  <section class="main">
+    <div class="toolbar"><span class="title">Due Today</span><span class="grow"></span><button class="btn primary">Study 19 Cards</button></div>
+    <div class="content">
+      <h1>Due Today</h1>
+      <div class="meta">19 cards across 5 decks. About 8 minutes.</div>
+      <table>
+        <tr><th>Deck</th><th>Folder</th><th class="num">Due</th><th class="chev"></th></tr>
+        <tr><td><div class="nm"><svg><use href="#deck"/></svg>Presentation 1</div></td><td class="sub">Microbio</td><td class="num duepill">4</td><td class="chev">›</td></tr>
+        <tr><td><div class="nm"><svg><use href="#deck"/></svg>Presentation 3</div></td><td class="sub">Microbio › Weeks 3–4</td><td class="num duepill">3</td><td class="chev">›</td></tr>
+        <tr><td><div class="nm"><svg><use href="#deck"/></svg>Presentation 4</div></td><td class="sub">Microbio › Weeks 3–4</td><td class="num duepill">3</td><td class="chev">›</td></tr>
+        <tr><td><div class="nm"><svg><use href="#deck"/></svg>Enzymes</div></td><td class="sub">Biochem</td><td class="num duepill">6</td><td class="chev">›</td></tr>
+        <tr><td><div class="nm"><svg><use href="#deck"/></svg>Verbs: preterite</div></td><td class="sub">Spanish</td><td class="num duepill">3</td><td class="chev">›</td></tr>
+      </table>
+    </div>
+  </section>
+</div>
+
+<!-- ============ 6 ============ -->
+<div class="label"><b>6 · First launch</b>One sentence and one button. No fake illustration or tagline.</div>
+<div class="win">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <aside class="side">
+    <div class="row sel"><svg><use href="#stack"/></svg>All Decks<span class="n">0</span></div>
+    <div class="row"><svg><use href="#clock"/></svg>Due Today<span class="n">0</span></div>
+    <div class="spacer"></div>
+    <div class="row" style="color:var(--text-2)"><svg style="color:var(--text-2)"><use href="#gear"/></svg>Settings</div>
+  </aside>
+  <section class="main">
+    <div class="toolbar"><span class="title">All Decks</span><span class="grow"></span><button class="btn">New Folder</button><button class="btn primary">New Deck</button></div>
+    <div class="content">
+      <div class="empty"><b>No decks yet</b>Make a deck for each topic you're revising. You can group them into folders later.<br><br><button class="btn primary">New Deck</button></div>
+    </div>
+  </section>
+</div>
+
+</body>
+</html>

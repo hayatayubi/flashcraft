@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en" data-theme="pink">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Flashcraft mock-up</title>
+<!-- Uses the app's real built stylesheet so sizes and colours match the shipped app -->
+<link rel="stylesheet" href="/assets/index-DB2z4X7o.css" />
+<style>
+  body { padding: 0 0 80px; }
+  .frame-label { width: min(1100px, 100%); margin: 56px auto 12px; font: 600 13px/1.4 'Space Grotesk', sans-serif; letter-spacing: .08em; text-transform: uppercase; color: var(--text-soft); border-bottom: 1px dashed var(--border-strong); padding-bottom: 8px; }
+  .frame-label b { color: var(--accent-strong); }
+  .frame-note { width: min(1100px, 100%); margin: 0 auto 16px; color: var(--text-soft); font-size: 14px; }
+  /* New: folder card */
+  .folder-card { display: grid; gap: 14px; padding: 18px 20px; background: var(--surface-deep); border-radius: 12px; border: 1px solid var(--border); border-top: 3px solid var(--accent); box-shadow: var(--shadow); position: relative; }
+  .folder-card::before { content: ''; position: absolute; top: -12px; left: 18px; width: 64px; height: 12px; border-radius: 8px 8px 0 0; background: var(--accent); }
+  .folder-meta { display: flex; gap: 8px; flex-wrap: wrap; }
+  .folder-meta span { font-size: 13px; padding: 4px 10px; border-radius: 999px; background: var(--surface-chip); border: 1px solid var(--border); }
+  .group-label { margin: 8px 0 -4px; font-size: 13px; color: var(--text-soft); letter-spacing: .06em; text-transform: uppercase; }
+  /* New: mix builder */
+  .mix-list { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .mix-item { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-input); font-size: 14px; }
+  .mix-item input { accent-color: var(--accent); width: 16px; height: 16px; }
+  .mix-item small { margin-left: auto; color: var(--text-soft); }
+  .mix-item.off { opacity: .55; }
+  .mix-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 999px; overflow: hidden; }
+  .seg span { padding: 6px 14px; font-size: 13px; }
+  .seg span.on { background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
+  /* New: "almost" answer state */
+  .answer-result.almost { border-color: rgba(217, 140, 30, .35); background: rgba(255, 244, 222, .9); }
+  .answer-result.almost strong { color: #a15c00; }
+  .diff-del { background: rgba(239, 68, 68, .16); text-decoration: line-through; border-radius: 3px; padding: 0 1px; }
+  .diff-ins { background: rgba(16, 185, 129, .2); border-radius: 3px; padding: 0 1px; font-weight: 600; }
+  .small-link { background: none; border: 0; color: var(--accent-strong); text-decoration: underline; font: inherit; font-size: 14px; cursor: pointer; padding: 0; justify-self: start; }
+  /* Mac context menu stand-in */
+  .ctx-wrap { position: relative; }
+  .squiggle { text-decoration: underline wavy #ef4444; text-underline-offset: 3px; }
+  .ctx-menu { position: absolute; left: 260px; top: 112px; width: 230px; padding: 5px; border-radius: 8px; background: rgba(246, 246, 246, .96); box-shadow: 0 10px 30px rgba(0,0,0,.22), 0 0 0 .5px rgba(0,0,0,.2); font: 13px/1.3 -apple-system, system-ui, sans-serif; color: #1d1d1f; z-index: 2; }
+  .ctx-menu div { padding: 4px 10px; border-radius: 4px; }
+  .ctx-menu .hi { background: #2f7cf6; color: #fff; }
+  .ctx-menu .b { font-weight: 600; }
+  .ctx-menu hr { border: 0; border-top: 1px solid rgba(0,0,0,.12); margin: 4px 6px; }
+  .ctx-menu .dim { color: #8a8a8e; }
+</style>
+</head>
+<body>
+<div class="app-shell">
+
+  <!-- ============ FRAME 1 ============ -->
+  <div class="frame-label"><b>1 · Home</b> — folders sit above loose decks</div>
+  <p class="frame-note">A folder is a course (e.g. Microbio). Decks inside it are the subsections. Decks that aren't in a folder still show underneath, exactly like today.</p>
+  <header class="app-header">
+    <div class="header-side header-side-left"><span class="save-pill saved">Saved</span></div>
+    <button class="brand-button" type="button"><span class="brand-mark">F</span><span class="brand-word">lashcraft</span></button>
+    <div class="header-side header-side-right"><button class="secondary-button" type="button">Settings</button><span class="account-chip">You</span></div>
+  </header>
+  <main class="app-main">
+    <section class="screen-stack">
+      <section class="hero-card">
+        <div>
+          <p class="eyebrow">My Decks</p>
+          <h1>Build a deck, add cards, then study.</h1>
+          <p class="muted">Decks, cards, study sessions. Nothing else in the way.</p>
+        </div>
+        <div class="button-row">
+          <button class="secondary-button" type="button">New folder</button>
+          <button class="primary-button" type="button">New deck</button>
+        </div>
+      </section>
+
+      <p class="group-label">Folders</p>
+      <section class="deck-grid">
+        <article class="folder-card">
+          <div class="deck-card-copy">
+            <p class="eyebrow">Folder</p>
+            <h2>Microbio</h2>
+            <p class="muted">BIO2041 · Year 2</p>
+          </div>
+          <div class="folder-meta"><span>9 decks</span><span>214 cards</span><span>38 due</span></div>
+          <div class="button-row">
+            <button class="primary-button" type="button">Open</button>
+            <button class="secondary-button" type="button">Study all</button>
+          </div>
+        </article>
+        <article class="folder-card">
+          <div class="deck-card-copy">
+            <p class="eyebrow">Folder</p>
+            <h2>Biochem</h2>
+            <p class="muted">No description yet.</p>
+          </div>
+          <div class="folder-meta"><span>4 decks</span><span>96 cards</span><span>12 due</span></div>
+          <div class="button-row">
+            <button class="primary-button" type="button">Open</button>
+            <button class="secondary-button" type="button">Study all</button>
+          </div>
+        </article>
+      </section>
+
+      <p class="group-label">Not in a folder</p>
+      <section class="deck-grid">
+        <article class="deck-card">
+          <div class="deck-card-copy"><p class="eyebrow">Deck</p><h2>Spanish verbs</h2><p class="muted">No description yet.</p></div>
+          <div class="deck-stats"><span>40 cards</span><span>6 due</span></div>
+          <div class="button-row"><button class="primary-button" type="button">Open</button><button class="secondary-button" type="button">Study</button></div>
+        </article>
+      </section>
+    </section>
+  </main>
+
+  <!-- ============ FRAME 2 ============ -->
+  <div class="frame-label"><b>2 · Inside a folder</b> — subsections + the master revision mix</div>
+  <p class="frame-note">"Study all" mixes every deck in the folder. "Build a mix" lets you tick just the ones you want (e.g. presentations 1–6). Cards stay in their own decks; the mix is only for that study session.</p>
+  <main class="app-main">
+    <section class="screen-stack">
+      <section class="deck-page-header">
+        <div>
+          <button class="text-link" type="button">Back to decks</button>
+          <h1>Microbio</h1>
+          <p class="muted">9 decks · 214 cards · 38 due</p>
+        </div>
+        <div class="button-row">
+          <button class="primary-button" type="button">Study all</button>
+          <button class="secondary-button" type="button">Edit folder</button>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="section-heading"><h2>Build a revision mix</h2><span>Tick the subsections to test together</span></div>
+        <div class="mix-list">
+          <label class="mix-item"><input type="checkbox" checked /> Presentation 1 <small>24</small></label>
+          <label class="mix-item"><input type="checkbox" checked /> Presentation 2 <small>31</small></label>
+          <label class="mix-item"><input type="checkbox" checked /> Presentation 3 <small>18</small></label>
+          <label class="mix-item"><input type="checkbox" checked /> Presentation 4 <small>27</small></label>
+          <label class="mix-item"><input type="checkbox" checked /> Presentation 5 <small>22</small></label>
+          <label class="mix-item"><input type="checkbox" checked /> Presentation 6 <small>20</small></label>
+          <label class="mix-item off"><input type="checkbox" /> Presentation 7 <small>25</small></label>
+          <label class="mix-item off"><input type="checkbox" /> Presentation 8 <small>26</small></label>
+          <label class="mix-item off"><input type="checkbox" /> Presentation 9 <small>21</small></label>
+        </div>
+        <div class="mix-footer">
+          <div class="button-row">
+            <button class="text-link" type="button">Select all</button>
+            <button class="text-link" type="button">Clear</button>
+            <span class="seg"><span class="on">All cards</span><span>Due only</span></span>
+          </div>
+          <div class="button-row">
+            <span class="muted">6 decks · 142 cards, shuffled</span>
+            <button class="primary-button" type="button">Study this mix</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="deck-grid">
+        <article class="deck-card">
+          <div class="deck-card-copy"><p class="eyebrow">Deck</p><h2>Presentation 1</h2><p class="muted">Intro to bacteria</p></div>
+          <div class="deck-stats"><span>24 cards</span><span>3 due</span></div>
+          <div class="button-row"><button class="primary-button" type="button">Open</button><button class="secondary-button" type="button">Study</button></div>
+        </article>
+        <article class="deck-card">
+          <div class="deck-card-copy"><p class="eyebrow">Deck</p><h2>Presentation 2</h2><p class="muted">Gram staining</p></div>
+          <div class="deck-stats"><span>31 cards</span><span>9 due</span></div>
+          <div class="button-row"><button class="primary-button" type="button">Open</button><button class="secondary-button" type="button">Study</button></div>
+        </article>
+        <article class="deck-card">
+          <div class="deck-card-copy"><p class="eyebrow">Deck</p><h2>Presentation 3</h2><p class="muted">Viruses</p></div>
+          <div class="deck-stats"><span>18 cards</span><span>0 due</span></div>
+          <div class="button-row"><button class="primary-button" type="button">Open</button><button class="secondary-button" type="button">Study</button></div>
+        </article>
+      </section>
+      <p class="muted" style="font-size:14px">+ New deck in Microbio. To move an existing deck, use "Edit deck" → Folder dropdown.</p>
+    </section>
+  </main>
+
+  <!-- ============ FRAME 3 ============ -->
+  <div class="frame-label"><b>3a · Spell check while studying</b> — a near miss gets a spelling suggestion</div>
+  <p class="frame-note">If the typed answer is only a letter or two off, you get "Almost" with the fix highlighted, instead of a flat "Not quite". You still pick Hard / Medium / Easy yourself.</p>
+  <main class="app-main app-main-study">
+    <section class="study-screen">
+      <div class="study-actions">
+        <div class="answer-result almost">
+          <strong>Almost — check your spelling</strong>
+          <p>You wrote <em>mito<span class="diff-ins">c</span>ondria</em>… did you mean <b>mito<span class="diff-ins">ch</span>ondria</b>?</p>
+          <button class="small-link" type="button">Count it as correct</button>
+        </div>
+        <div class="button-row center">
+          <button class="danger-button" type="button">Hard</button>
+          <button class="secondary-button" type="button">Medium</button>
+          <button class="primary-button" type="button">Easy</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="frame-label"><b>3b · Spell check while writing cards</b> — right-click a red-underlined word</div>
+  <p class="frame-note">The red underline already appears today, but right-clicking does nothing, so there's no way to see the suggestions. This adds the normal Mac menu.</p>
+  <main class="app-main">
+    <article class="panel ctx-wrap" style="max-width:560px">
+      <form class="stack-form">
+        <label><span>Question</span>
+          <div style="padding:12px 14px;border-radius:10px;border:1px solid var(--border-strong);background:var(--surface-input);min-height:64px">Which organelle makes ATP in <span class="squiggle">eukaryotc</span> cells?</div>
+        </label>
+      </form>
+      <div class="ctx-menu">
+        <div class="hi b">eukaryotic</div>
+        <div class="b">eukaryote</div>
+        <hr />
+        <div>Learn Spelling</div>
+        <div>Ignore Spelling</div>
+        <hr />
+        <div class="dim">Cut</div><div>Copy</div><div>Paste</div>
+      </div>
+      <div style="height:200px"></div>
+    </article>
+  </main>
+</div>
+</body>
+</html>
